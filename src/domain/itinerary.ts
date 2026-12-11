@@ -210,26 +210,65 @@ export function departureForArrival(arrivalMs: number, travelMinutes: number) {
   return arrivalMs - Math.max(0, Math.round(Number.isFinite(travelMinutes) ? travelMinutes : 0)) * 60_000;
 }
 
-function itineraryClock(value?: string) {
-  const match = value?.trim().match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
+export function itineraryClock(value?: string) {
+  if (typeof value !== 'string') return undefined;
+  // Early versions saved the device's localized time string, including its
+  // digits, direction marks, and sometimes a prefix instead of an AM/PM suffix.
+  const clock = value.normalize('NFKC')
+    .replace(/[\u061c\u200e\u200f]/g, '')
+    .replace(/[٠-٩۰-۹]/g, (digit) => String(digit.charCodeAt(0) % 16))
+    .replace(/([ap])\s*\.\s*m\.?/gi, '$1m')
+    .replace(/ص|上午|오전/g, 'am').replace(/م|下午|오후/g, 'pm')
+    .trim();
+  const match = clock.match(/^(?:(am|pm)\s*)?(\d{1,2})(?:(?:[:.]|\s*h\s*)(\d{2}))?\s*(am|pm)?$/i);
   if (!match) return undefined;
-  let hour = Number(match[1]);
-  const minute = Number(match[2] || 0);
-  if (minute > 59 || (match[3] ? hour < 1 || hour > 12 : hour > 23)) return undefined;
-  if (match[3]) hour = hour % 12 + (match[3].toLowerCase() === 'pm' ? 12 : 0);
+  const [, prefix, hours, minutes, suffix] = match;
+  if (prefix && suffix) return undefined;
+  const period = (prefix || suffix)?.toLowerCase();
+  let hour = Number(hours);
+  const minute = Number(minutes || 0);
+  if (minute > 59 || (period ? hour < 1 || hour > 12 : hour > 23)) return undefined;
+  if (period) hour = hour % 12 + (period === 'pm' ? 12 : 0);
   return hour * 60 + minute;
 }
 
-export function itineraryArrivalRange(firstArrival?: string, lastArrival?: string, lastDuration?: number) {
-  const start = itineraryClock(firstArrival);
-  const last = itineraryClock(lastArrival);
-  if (start === undefined || last === undefined || !Number.isFinite(lastDuration)) return undefined;
-  const format = (minutes: number) => {
-    const normalized = ((Math.round(minutes) % 1440) + 1440) % 1440;
-    const hour = Math.floor(normalized / 60);
-    return `${hour % 12 || 12}:${String(normalized % 60).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
-  };
-  return `${format(start)} – ${format(last + lastDuration!)}`;
+export function formatItineraryClock(minutes: number) {
+  const normalized = ((Math.round(minutes) % 1440) + 1440) % 1440;
+  const hour = Math.floor(normalized / 60);
+  return `${hour % 12 || 12}:${String(normalized % 60).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
+}
+
+export type StopTiming = { arrivalTime?: string; durationMinutes?: number };
+
+export function itineraryTimeEstimate(stops: readonly StopTiming[]) {
+  const start = itineraryClock(stops[0]?.arrivalTime);
+  const startTime = start === undefined ? undefined : formatItineraryClock(start);
+  if (start === undefined) return { startTime, finishTime: undefined };
+  let groupClock = start;
+  let groupArrival = start;
+  let finish = start;
+  for (const stop of stops) {
+    const arrival = itineraryClock(stop?.arrivalTime);
+    const duration = stop?.durationMinutes;
+    if (arrival === undefined || typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) {
+      return { startTime, finishTime: undefined };
+    }
+    // The planner gives overlapping stops the same arrival. A different
+    // arrival is sequential and must fall after the whole group finishes.
+    if (arrival !== groupClock) {
+      const days = Math.ceil((finish - arrival) / 1440);
+      groupArrival = days * 1440 + arrival;
+      groupClock = arrival;
+    } else if (finish - groupArrival >= 1440) {
+      // Equal clocks after a stay of a day or more could be a later stop
+      // or an overlapping one. Legacy timings do not record the arrival day.
+      return { startTime, finishTime: undefined };
+    }
+    finish = Math.max(finish, groupArrival + Math.round(duration));
+  }
+  const daysLater = Math.floor(finish / 1440);
+  const dayLabel = daysLater === 0 ? '' : daysLater === 1 ? ' (next day)' : ` (${daysLater} days later)`;
+  return { startTime, finishTime: `${formatItineraryClock(finish)}${dayLabel}` };
 }
 
 // Older saved plans used departure as their window start. Anchor them to their
@@ -242,11 +281,6 @@ export function scheduleFromFirstArrival(input: { dateStart: string; dateEnd: st
   const start = arrival ?? oldStart;
   if (start === undefined) return { dateStart: input.dateStart, dateEnd: input.dateEnd, timeWindow: input.timeWindow };
   const duration = oldStart !== undefined && oldEnd !== undefined ? (oldEnd - oldStart + 1440) % 1440 || 1440 : 180;
-  const clock = (minutes: number) => {
-    const normalized = (minutes + 1440) % 1440;
-    const hour = Math.floor(normalized / 60);
-    return `${hour % 12 || 12}:${String(normalized % 60).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
-  };
   const dayShift = arrival !== undefined && oldStart !== undefined && arrival < oldStart ? 1 : 0;
   const shift = (key: string) => {
     if (!dayShift) return key;
@@ -255,7 +289,7 @@ export function scheduleFromFirstArrival(input: { dateStart: string; dateEnd: st
     date.setUTCDate(date.getUTCDate() + dayShift);
     return date.toISOString().slice(0, 10);
   };
-  return { dateStart: shift(input.dateStart), dateEnd: shift(input.dateEnd), timeWindow: `${clock(start)} - ${clock(start + duration)}` };
+  return { dateStart: shift(input.dateStart), dateEnd: shift(input.dateEnd), timeWindow: `${formatItineraryClock(start)} - ${formatItineraryClock(start + duration)}` };
 }
 
 export function formatItineraryDuration(totalMinutes: number) {

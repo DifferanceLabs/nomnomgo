@@ -13,6 +13,7 @@ import { DateField } from './DateField';
 import { ShareMessage } from './ShareMessage';
 import { FriendsPanel } from './FriendsPanel';
 import { PlanWorkspaceHeader } from './PlanWorkspaceHeader';
+import { SharedPlanCardSchedule } from './SharedPlanCardSchedule';
 import { planLocationLabel } from '../domain/planLocation';
 import { planStatusLabel } from '../domain/plan';
 import { PlanCancellationControl } from './PlanCancellationControl';
@@ -180,7 +181,7 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
     </View> : null}
     <ScrollView contentContainerStyle={[styles.content, plan && !editing && styles.planContent]} keyboardShouldPersistTaps="handled">
       {plan && !editing ? <PlanWorkspaceHeader section={section === 'plan' ? 'plan' : 'friends'} count={plan.participants.length}
-        title={plan.title} dateLabel={planDateRangeLabel(schedule!.dateStart, schedule!.dateEnd)} timeLabel={schedule!.timeLabel || 'Time to be decided'}
+        title={plan.title} dateLabel={planDateRangeLabel(schedule!.dateStart, schedule!.dateEnd)} timeLabel={schedule!.timeLabel} planningWindowLabel={schedule!.planningWindowLabel}
         locationLabel={planLocationLabel(plan.stops.map((stop) => stop.place))} stopCount={plan.stops.length} locked={locked} canceled={canceled} cancellationReason={plan.cancellationReason} participants={plan.participants}
         statusLabel={!owner && !canceled ? 'Organizer edits' : undefined} disabled={busy}
         onBack={() => navigate(() => openPlan(''))} onPlan={() => setSection('plan')} onFriends={() => setSection('people')} /> : null}
@@ -198,7 +199,7 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
         {!planGroups[group].length && !loading ? <Text style={styles.muted}>{search ? 'No matching plans.' : group === 'future' ? 'No future plans yet.' : 'No past plans yet.'}</Text> : null}
         {planGroups[group].map((item) => <TouchableOpacity key={item.id} style={styles.card} accessibilityRole="button" accessibilityLabel={`Open ${item.title}`} onPress={() => openPlan(item.id)}>
           <Text style={styles.title}>{item.title}</Text>
-          <Text style={styles.copy}>{planDateRangeLabel(item.dateStart, item.dateEnd)}{item.timeWindow ? ` · ${item.timeWindow}` : ''}</Text>
+          <SharedPlanCardSchedule plan={item} style={styles.copy} />
           <Text style={styles.muted}>{item.locationLabel} · {planStatusLabel(item.status)}</Text>
           {item.status === 'canceled' && item.cancellationReason ? <Text style={styles.copy}>Reason: {item.cancellationReason}</Text> : null}
           <View style={styles.row}><Text style={styles.muted}>You:</Text><RsvpBadge value={item.rsvp} /></View>
@@ -210,12 +211,12 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
       {editing ? <View style={styles.card}>
         <Text style={styles.title}>{plan ? 'Edit shared plan details' : 'New shared plan'}</Text>
         {field('Plan name', 'title')}{field('Meeting place', 'locationLabel')}
-        {field('Start date', 'dateStart')}{field('End date', 'dateEnd')}{field('Time (optional)', 'timeWindow')}
+        {field('Start date', 'dateStart')}{field('End date', 'dateEnd')}{field('Planning window (optional)', 'timeWindow')}
         {formError ? <Text accessibilityRole="alert" style={styles.error}>{formError}</Text> : null}
         <View style={styles.row}>{(['food', 'activity', 'both'] as const).map((intent) => <Button key={intent} label={intent === 'both' ? 'Food & activity' : intent === 'food' ? 'Food' : 'Activity'} tone={draft.intent === intent ? 'primary' : 'secondary'} size="compact" onPress={() => setDraft((current) => ({ ...current, intent }))} />)}</View>
         {plan && editBase?.revision !== plan.revision ? <>
           <Text style={styles.notice}>This plan changed while you were editing. Review the current details before saving your edits.</Text>
-          <Text style={styles.copy}>{plan.title}{'\n'}{plan.locationLabel}{'\n'}{plan.dateStart} – {plan.dateEnd}{'\n'}{plan.timeWindow || 'Time to be decided'}</Text>
+          <Text style={styles.copy}>{[plan.title, plan.locationLabel, planDateRangeLabel(schedule!.dateStart, schedule!.dateEnd), schedule!.timeLabel, schedule!.planningWindowLabel].filter(Boolean).join('\n')}</Text>
           <Button label="Keep my edits" accessibilityLabel="Keep edits with latest version" size="compact" onPress={() => setEditBase(plan)} />
         </> : null}
         <View style={styles.row}>

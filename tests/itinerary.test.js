@@ -11,7 +11,9 @@ const {
   calculateItineraryTimeline,
   departureForArrival,
   scheduleFromFirstArrival,
-  itineraryArrivalRange,
+  itineraryClock,
+  formatItineraryClock,
+  itineraryTimeEstimate,
   defaultItineraryStopDurationMinutes,
   formatItineraryDuration,
   inferItineraryStopKind,
@@ -219,6 +221,50 @@ test('older plans retain recorded first arrivals and normalize only once across 
   assert.equal(restored.timeWindow, '12:20 AM - 3:20 AM');
   assert.deepEqual(scheduleFromFirstArrival({ ...restored, firstArrival: legacy.firstArrival }), restored);
   assert.equal(scheduleFromFirstArrival({ dateStart: '2026-09-09', dateEnd: '2026-09-09', timeWindow: '1pm' }).timeWindow, '1:00 PM - 4:00 PM');
-  assert.equal(itineraryArrivalRange('1:41 PM', '3:12 PM', 90), '1:41 PM – 4:42 PM');
-  assert.equal(itineraryArrivalRange('11:30 PM', '12:30 AM', 75), '11:30 PM – 1:45 AM');
+});
+
+test('estimated finish includes all stop durations and labels midnight rollovers', () => {
+  const stop = (arrivalTime, durationMinutes) => ({ arrivalTime, durationMinutes });
+  assert.deepEqual(itineraryTimeEstimate([stop('1:41 PM', 45), stop('3:12 PM', 90)]),
+    { startTime: '1:41 PM', finishTime: '4:42 PM' });
+  assert.deepEqual(itineraryTimeEstimate([stop('3:00 PM', 120), stop('3:00 PM', 15)]),
+    { startTime: '3:00 PM', finishTime: '5:00 PM' });
+  assert.equal(itineraryTimeEstimate([stop('23:30', 20), stop('12:30 AM', 75)]).finishTime, '1:45 AM (next day)');
+  assert.equal(itineraryTimeEstimate([stop('11 PM', 90)]).finishTime, '12:30 AM (next day)');
+  assert.equal(itineraryTimeEstimate([stop('23:30', 30), stop('00:15', 30), stop('22:30', 15), stop('00:15', 30)]).finishTime, '12:45 AM (2 days later)');
+});
+
+test('incomplete timing evidence preserves a known start without inventing a finish', () => {
+  for (const stop of [{}, { arrivalTime: 'TBD', durationMinutes: 30 }, { arrivalTime: '4 PM' },
+    { arrivalTime: '4 PM', durationMinutes: -15 }, { arrivalTime: '4 PM', durationMinutes: 0 }]) {
+    assert.deepEqual(itineraryTimeEstimate([{ arrivalTime: '2 PM', durationMinutes: 30 }, stop, { arrivalTime: '5 PM', durationMinutes: 30 }]),
+      { startTime: '2:00 PM', finishTime: undefined });
+  }
+  assert.deepEqual(itineraryTimeEstimate([]), { startTime: undefined, finishTime: undefined });
+});
+
+test('sequential arrivals respect long stops and the latest finish in an overlapping group', () => {
+  const longStop = { arrivalTime: '10:00', durationMinutes: 25 * 60 };
+  assert.equal(itineraryTimeEstimate([longStop, { arrivalTime: '11:15', durationMinutes: 60 }]).finishTime, '12:15 PM (next day)');
+  assert.equal(itineraryTimeEstimate([
+    { arrivalTime: '22:00', durationMinutes: 27 * 60 },
+    { arrivalTime: '01:15', durationMinutes: 30 },
+  ]).finishTime, '1:45 AM (2 days later)');
+  assert.equal(itineraryTimeEstimate([
+    { arrivalTime: '23:30', durationMinutes: 90 }, { arrivalTime: '23:30', durationMinutes: 15 },
+    { arrivalTime: '01:15', durationMinutes: 30 },
+  ]).finishTime, '1:45 AM (next day)');
+  assert.equal(itineraryTimeEstimate([longStop, { arrivalTime: '10:00', durationMinutes: 30 }]).finishTime, undefined);
+});
+
+test('localized legacy arrivals normalize to the same minute as the current clock format', () => {
+  for (const value of ['13:15', '13 h 15', '1:15 p.m.', '1:15 p. m.', '13.15',
+    '\u200f١:١٥ م', '۱۳:۱۵', '下午1:15', '오후 1:15', 'PM 1:15']) {
+    assert.equal(formatItineraryClock(itineraryClock(value)), '1:15 PM', value);
+  }
+  assert.equal(itineraryClock('١٢:٠٥ ص'), 5);
+  assert.equal(itineraryClock('AM 3:00 PM'), undefined);
+  assert.equal(itineraryClock('13 h 75'), undefined);
+  assert.equal(itineraryTimeEstimate([{ arrivalTime: '٢٣:٤٥', durationMinutes: 15 },
+    { arrivalTime: '00 h 15', durationMinutes: 30 }]).finishTime, '12:45 AM (next day)');
 });

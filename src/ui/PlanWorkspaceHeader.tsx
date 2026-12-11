@@ -7,7 +7,7 @@ import { type NomNomGoTheme } from './theme';
 
 type HeaderProps = {
   section: 'plan' | 'friends'; count?: number; disabled?: boolean;
-  title: string; dateLabel: string; timeLabel?: string; locationLabel: string;
+  title: string; dateLabel: string; timeLabel?: string; planningWindowLabel?: string; locationLabel: string;
   stopCount: number; locked: boolean; canceled?: boolean; cancellationReason?: string | null; statusLabel?: string;
   participants?: { rsvp?: string | null }[];
   onTitleChange?: (title: string) => void;
@@ -15,7 +15,7 @@ type HeaderProps = {
 };
 
 // Identity and context belong to the plan; only the content below its tabs changes.
-export function PlanWorkspaceHeader({ section, count, disabled, title, dateLabel, timeLabel,
+export function PlanWorkspaceHeader({ section, count, disabled, title, dateLabel, timeLabel, planningWindowLabel,
   locationLabel, stopCount, locked, canceled = false, cancellationReason, statusLabel, participants, onTitleChange, onBack, onPlan, onFriends }: HeaderProps) {
   const { theme: { colors } } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -43,8 +43,9 @@ export function PlanWorkspaceHeader({ section, count, disabled, title, dateLabel
     <View style={styles.details}>
       <View style={styles.timing}>
         <View style={styles.detail}><Ionicons name="calendar-outline" size={16} color={colors.textSecondary} /><Text style={styles.detailText}>{dateLabel}</Text></View>
-        {timeLabel ? <View style={styles.detail}><Ionicons name="time-outline" size={16} color={colors.textSecondary} /><Text style={styles.detailText}>{timeLabel}</Text></View> : null}
+        {timeLabel || !planningWindowLabel ? <View style={styles.detail}><Ionicons name="time-outline" size={16} color={colors.textSecondary} /><Text style={styles.detailText}>{timeLabel || 'Time to be decided'}</Text></View> : null}
       </View>
+      {planningWindowLabel ? <Text style={styles.detailText}>{planningWindowLabel}</Text> : null}
       <View style={styles.detail}><Ionicons name="location-outline" size={16} color={colors.textSecondary} /><Text style={styles.detailText}>{locationLabel}</Text></View>
       <View style={styles.status}>
         <Text style={styles.statusText}>{stopCount} {stopCount === 1 ? 'stop' : 'stops'}</Text>

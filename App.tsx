@@ -42,7 +42,7 @@ import { PlanCancellationControl } from './src/ui/PlanCancellationControl';
 import { GettingThereRow, type GettingThereSummary } from './src/ui/GettingThereRow';
 import { planLocationLabel } from './src/domain/planLocation';
 import { startForegroundRefresh } from './src/data/foregroundRefresh';
-import { changeSharedItinerary, changeSharedPlan, createSharedPlan, getSharedPlan, newerSharedPlan, sharedItinerarySignature, sharedPlanStopKind, sharedPlanUrl, planIdFromUrl, planDateRangeLabel, type SharedPlan, type SharedPlanDraft } from './src/data/sharedPlans';
+import { changeSharedItinerary, changeSharedPlan, createSharedPlan, getSharedPlan, newerSharedPlan, sharedItinerarySignature, sharedPlanningWindowForSave, sharedPlanSchedule, sharedPlanStopKind, sharedPlanUrl, planIdFromUrl, planDateRangeLabel, type SharedPlan, type SharedPlanDraft } from './src/data/sharedPlans';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Sortable, { type DropIndicatorComponentProps, type SortableFlexDragEndParams } from 'react-native-sortables';
 import Animated, { useAnimatedRef, useAnimatedStyle } from 'react-native-reanimated';
@@ -69,6 +69,8 @@ import { SearchAreaPicker } from './src/ui/SearchAreaPicker';
 import {
   calculateItineraryTimeline,
   departureForArrival,
+  formatItineraryClock,
+  itineraryClock as parseClockMinutes,
   scheduleFromFirstArrival,
   defaultItineraryStopDurationMinutes,
   driveMinutesForMiles,
@@ -2052,13 +2054,9 @@ function clockTimeFromDate(date: Date): StopTime {
   };
 }
 
-function clockTimePlusMinutes(time: StopTime, deltaMinutes: number) {
-  return clockTimeFromMinutes(clockMinutes(time) + deltaMinutes);
-}
-
 function timeWindowFromStartClock(start: StopTime, durationMinutes = 180) {
-  const end = clockTimePlusMinutes(start, durationMinutes);
-  return `${formatClockTime(start)} - ${formatClockTime(end)}`;
+  const startMinutes = clockMinutes(start);
+  return `${formatItineraryClock(startMinutes)} - ${formatItineraryClock(startMinutes + durationMinutes)}`;
 }
 
 function localDateClockMs(dateKey: string, totalClockMinutes: number) {
@@ -2315,22 +2313,8 @@ function defaultTimeWindowForPreference(selectedTime: string) {
   return '6:00 PM - 9:00 PM';
 }
 
-function parseClockMinutes(value: string) {
-  const match = value.trim().match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
-  if (!match) return undefined;
-  let hours = Number(match[1]);
-  const minutes = Number(match[2] || 0);
-  if (!Number.isFinite(hours) || !Number.isFinite(minutes) || minutes > 59) return undefined;
-  const meridian = match[3]?.toLowerCase();
-  if (meridian && (hours < 1 || hours > 12)) return undefined;
-  if (meridian === 'pm' && hours < 12) hours += 12;
-  if (meridian === 'am' && hours === 12) hours = 0;
-  if (hours > 23) return undefined;
-  return hours * 60 + minutes;
-}
-
 function parsePlanningTimeWindow(value: string) {
-  const parts = value.split(/\s+-\s+|\s+to\s+/i).map((part) => part.trim()).filter(Boolean);
+  const parts = value.split(/\s+[–—-]\s+|\s+to\s+/i).map((part) => part.trim()).filter(Boolean);
   if (parts.length < 2) return undefined;
   const start = parseClockMinutes(parts[0]);
   const end = parseClockMinutes(parts[1]);
@@ -2961,6 +2945,13 @@ function ItineraryInsertionIndicator({ activeAnimationProgress, style }: DropInd
   return <Animated.View style={[style, styles.itineraryInsertionIndicator, animatedStyle]} />;
 }
 
+function sharedEditorSnapshotFor(plan: ConfirmedPlan) {
+  return {
+    plan: JSON.stringify(plan),
+    timing: JSON.stringify([plan.timeWindow, plan.stops.map(stop => [stop.key, stop.durationMinutes, stop.travelMode])]),
+  };
+}
+
 function confirmedPlanFromSharedPlan(shared: SharedPlan): ConfirmedPlan {
   const schedule = scheduleFromFirstArrival({ ...shared, firstArrival: shared.stops[0]?.arrivalTime });
   const lockedArrivalTimes: Record<string, StopTime> = {};
@@ -2999,7 +2990,7 @@ function NomNomGoApp() {
   const [sharedEditor, setSharedEditor] = useState<SharedPlan | null>(null);
   const sharedEditorRef = useRef(sharedEditor);
   sharedEditorRef.current = sharedEditor;
-  const sharedEditorSnapshot = useRef('');
+  const sharedEditorSnapshot = useRef({ plan: '', timing: '' });
   const [sharedEditorSaving, setSharedEditorSaving] = useState(false);
   const sharedEditorSavingRef = useRef(false);
   const [sharedReloadConfirm, setSharedReloadConfirm] = useState(false);
@@ -3443,11 +3434,21 @@ function NomNomGoApp() {
     };
   };
   const resultRouteBias = lastStopDistanceAnchor ? searchRouteBiasForAnchorIndex(plan.stops.length - 1) : undefined;
-  const displayedArrivalTimeForStop = (stop: ItineraryStop, index: number) =>
-    (plan.status === 'locked' || sharedEditor?.status === 'canceled' ? plan.lockedArrivalTimes?.[stop.key] : undefined) ||
-    clockTimeFromMinutes(
+  const editorSnapshot = sharedEditor ? sharedEditorSnapshotFor(plan) : undefined;
+  const sharedEditorDirty = Boolean(editorSnapshot && editorSnapshot.plan !== sharedEditorSnapshot.current.plan);
+  const sharedTimingChanged = Boolean(editorSnapshot && editorSnapshot.timing !== sharedEditorSnapshot.current.timing);
+  const displayedArrivalTimeForStop = (stop: ItineraryStop, index: number) => {
+    const savedArrival = sharedEditor && !sharedTimingChanged ? sharedEditor.stops[index]?.arrivalTime : undefined;
+    const savedMinutes = savedArrival ? parseClockMinutes(savedArrival) : undefined;
+    if (savedMinutes !== undefined) return clockTimeFromMinutes(savedMinutes);
+    if (plan.status === 'locked' || sharedEditor?.status === 'canceled') {
+      const locked = plan.lockedArrivalTimes?.[stop.key];
+      if (locked) return locked;
+    }
+    return clockTimeFromMinutes(
       clockMinutes(clockTimeFromDate(new Date(activePlanTimelineBaseMs))) + itineraryArrivalMinutes(index),
     );
+  };
   const currentDisplayedArrivalTimes = () => {
     const next: Record<string, StopTime | undefined> = {};
     plan.stops.forEach((stop, index) => {
@@ -3470,9 +3471,19 @@ function NomNomGoApp() {
   const planTotalTimeLabel = finalStop
     ? formatStopTime(stopTimeFromMinutes(planTotalMinutes)) || 'Under 1 min'
     : 'Not set';
-  const planFinishTimeLabel = finalStop
-    ? formatClockAfterMinutes(planTotalMinutes, activePlanTimelineBaseMs)
-    : 'Not set';
+  const sharedPlanningWindow = sharedEditor && sharedPlanningWindowForSave(sharedEditor, {
+    dateStart: activePlanDateRange.start, dateEnd: activePlanDateRange.end, timeWindow: plan.timeWindow,
+  });
+  const sharedStopTiming = (stop: ItineraryStop, index: number) => ({
+    arrivalTime: formatItineraryClock(clockMinutes(displayedArrivalTimeForStop(stop, index))),
+    durationMinutes: durationForStop(stop),
+  });
+  const sharedSchedule = sharedEditor && sharedPlanningWindow
+    ? sharedPlanSchedule({ ...sharedPlanningWindow, itineraryTiming: sharedTimingChanged ? plan.stops.map(sharedStopTiming) : sharedEditor.stops })
+    : undefined;
+  const planFinishTimeLabel = sharedSchedule
+    ? sharedSchedule.finishTime || 'Not set'
+    : finalStop ? formatClockAfterMinutes(planTotalMinutes, activePlanTimelineBaseMs) : 'Not set';
   const planStartTimeLabel = finalStop || sharedEditor
     ? formatClockAfterMinutes(0, activePlanTimelineBaseMs)
     : 'Not set';
@@ -6636,7 +6647,6 @@ function NomNomGoApp() {
   const sharedEditorCanceled = sharedEditor?.status === 'canceled';
   const sharedEditorReadOnly = Boolean(sharedEditor && (sharedEditorCanceled || sharedEditor.ownerId !== getAlphaAccount()?.id));
   const isPlanLocked = plan.status === 'locked' || sharedEditorReadOnly;
-  const sharedEditorDirty = Boolean(sharedEditor && JSON.stringify(plan) !== sharedEditorSnapshot.current);
   useEffect(() => {
     if (!sharedEditorDirty || typeof window === 'undefined') return;
     const preventUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
@@ -6646,7 +6656,7 @@ function NomNomGoApp() {
   const openSharedPlanEditor = (shared: SharedPlan) => {
     const restored = confirmedPlanFromSharedPlan(shared);
     cancelSearch();
-    sharedEditorSnapshot.current = JSON.stringify(restored);
+    sharedEditorSnapshot.current = sharedEditorSnapshotFor(restored);
     setSharedReloadConfirm(false); setSharedEditorAccessError(''); setSharedEditorConflict('');
     sharedEditorRef.current = shared;
     setSharedEditor(shared); setPlan(restored); setSharedWorkspace(null);
@@ -6664,16 +6674,15 @@ function NomNomGoApp() {
     scrollToTop();
   };
   const saveSharedEditor = async (): Promise<SharedPlan | null> => {
-    if (!sharedEditor || sharedEditorSavingRef.current) return null;
+    if (!sharedEditor || !sharedPlanningWindow || sharedEditorSavingRef.current) return null;
     if (!sharedEditorDirty || sharedEditorReadOnly || sharedEditor.status === 'locked') return sharedEditor;
     sharedEditorSavingRef.current = true; setSharedEditorSaving(true);
-    const snapshot = JSON.stringify(plan);
+    const snapshot = sharedEditorSnapshotFor(plan);
     try {
       const details: SharedPlanDraft = {
         title: plan.title || sharedEditor.title, intent: plan.intent || sharedEditor.intent,
         locationLabel: searchLocationLabel || sharedEditor.locationLabel,
-        dateStart: activePlanDateRange.start, dateEnd: activePlanDateRange.end,
-        timeWindow: activePlanTimeWindow,
+        ...sharedPlanningWindow,
         stops: plan.stops.map((stop, index) => {
           const original = sharedEditor.stops.find((item) => item.id === stop.key);
           const item = stop.item;
@@ -6682,8 +6691,10 @@ function NomNomGoApp() {
               provider: item.kind === 'event' ? 'ticketmaster' as const : 'google_places' as const,
               providerId: item.id, title: item.title, subtitle: item.subtitle, address: item.address,
               latitude: item.lat, longitude: item.lng, sourceUrl: item.websiteUri || item.eventUrl }),
-            automatic: stop.automatic, durationMinutes: durationForStop(stop), travelMode: stop.travelMode,
-            arrivalTime: formatClockTime(displayedArrivalTimeForStop(stop, index)) };
+            automatic: stop.automatic, travelMode: stop.travelMode,
+            ...(original && !sharedTimingChanged
+              ? { durationMinutes: original.durationMinutes, arrivalTime: original.arrivalTime }
+              : sharedStopTiming(stop, index)) };
         }),
       };
       const saved = await changeSharedItinerary(sharedEditor, 'plan.update', { details, replaceItinerary: true });
@@ -6740,7 +6751,7 @@ function NomNomGoApp() {
       customDateRange: range,
       planDateStart: start,
       planDateEnd: end,
-      timeWindow: activePlanTimeWindow || timeWindowFromStartClock(clockTimeFromDate(new Date(activePlanTimelineBaseMs))),
+      timeWindow: sharedEditor ? prev.timeWindow : activePlanTimeWindow || timeWindowFromStartClock(clockTimeFromDate(new Date(activePlanTimelineBaseMs))),
       lockedArrivalTimes: undefined,
       savedPlanId: undefined,
     });
@@ -7794,8 +7805,7 @@ function NomNomGoApp() {
             providerId: stop.item.id, title: stop.item.title, address: stop.item.address,
             latitude: stop.item.lat, longitude: stop.item.lng,
           },
-          automatic: stop.automatic, travelMode: stop.travelMode, durationMinutes: durationForStop(stop),
-          arrivalTime: formatClockTime(displayedArrivalTimeForStop(stop, index)),
+          automatic: stop.automatic, travelMode: stop.travelMode, ...sharedStopTiming(stop, index),
         })),
       };
       const shared = await createSharedPlan(record.id, details);
@@ -8461,7 +8471,8 @@ function NomNomGoApp() {
     >
       {showPlanWorkspace ? <PlanWorkspaceHeader section="plan" count={sharedEditor?.participants.length}
         title={plan.title ?? planTitle} dateLabel={planDateRangeLabel(activePlanDateRange.start, activePlanDateRange.end)}
-        timeLabel={firstStop ? `${planStartTimeLabel} – ${planFinishTimeLabel}` : activePlanTimeWindow || 'Time to be decided'} locationLabel={planLocation}
+        timeLabel={sharedSchedule ? sharedSchedule.timeLabel : firstStop ? `${planStartTimeLabel} – ${planFinishTimeLabel}` : activePlanTimeWindow || 'Time to be decided'}
+        planningWindowLabel={sharedSchedule?.planningWindowLabel} locationLabel={planLocation}
         stopCount={plan.stops.length} locked={plan.status === 'locked'} participants={sharedEditor?.participants}
         canceled={sharedEditorCanceled} cancellationReason={sharedEditor?.cancellationReason}
         statusLabel={sharedEditorReadOnly && !sharedEditorCanceled ? 'Organizer edits' : sharedEditorDirty ? 'Unsaved changes' : undefined}

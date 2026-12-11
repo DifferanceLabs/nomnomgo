@@ -1,10 +1,10 @@
 import { accountRequest } from './accountStorage';
 import type { Plan, PlanParticipant, PlanStop } from '../domain/plan';
-import { inferItineraryStopKind, itineraryArrivalRange, scheduleFromFirstArrival } from '../domain/itinerary';
+import { inferItineraryStopKind, itineraryTimeEstimate, scheduleFromFirstArrival, type StopTiming } from '../domain/itinerary';
 
 export type SharedPlan = Omit<Plan, 'participants'> & { revision: number; outingCompleted?: boolean; participants: (PlanParticipant & { joined: boolean })[] };
 export type SharedPlanDraft = Pick<Plan, 'title' | 'intent' | 'locationLabel' | 'dateStart' | 'dateEnd' | 'timeWindow' | 'stops'>;
-export type SharedPlanSummary = Pick<SharedPlan, 'id' | 'title' | 'status' | 'cancellationReason' | 'dateStart' | 'locationLabel' | 'ownerId'> & { dateEnd?: string; timeWindow?: string; rsvp?: string; revision?: number; homeUpdateKey?: string; participants?: SharedPlan['participants'] };
+export type SharedPlanSummary = Pick<SharedPlan, 'id' | 'title' | 'status' | 'cancellationReason' | 'dateStart' | 'locationLabel' | 'ownerId'> & { dateEnd?: string; timeWindow?: string; itineraryTiming?: StopTiming[]; rsvp?: string; revision?: number; homeUpdateKey?: string; participants?: SharedPlan['participants'] };
 
 export function sharedPlanStopKind(plan: Pick<Plan, 'intent' | 'suggestions'>, stop: PlanStop) {
   if (stop.kind && stop.kind !== 'activity') return stop.kind;
@@ -20,10 +20,18 @@ export function sharedPlanStopKind(plan: Pick<Plan, 'intent' | 'suggestions'>, s
   return inferItineraryStopKind({ slot, title });
 }
 
-export function sharedPlanSchedule(plan: SharedPlan) {
-  const schedule = scheduleFromFirstArrival({ ...plan, firstArrival: plan.stops[0]?.arrivalTime });
-  const last = plan.stops[plan.stops.length - 1];
-  return { ...schedule, timeLabel: itineraryArrivalRange(plan.stops[0]?.arrivalTime, last?.arrivalTime, last?.durationMinutes) || schedule.timeWindow };
+export function sharedPlanSchedule(plan: {
+  dateStart: string; dateEnd?: string; timeWindow?: string;
+  stops?: readonly StopTiming[]; itineraryTiming?: readonly StopTiming[];
+}) {
+  const stops = plan.stops ?? plan.itineraryTiming ?? [];
+  const { dateStart, dateEnd } = scheduleFromFirstArrival({
+    ...plan, dateEnd: plan.dateEnd || plan.dateStart, firstArrival: stops[0]?.arrivalTime,
+  });
+  const { startTime, finishTime } = itineraryTimeEstimate(stops);
+  const timeLabel = [startTime && `Starts ${startTime}`, finishTime && `Est. finish ${finishTime}`].filter(Boolean).join(' · ') || undefined;
+  const window = plan.timeWindow?.trim();
+  return { dateStart, dateEnd, startTime, finishTime, timeLabel, planningWindowLabel: window ? `Planning window ${window}` : undefined };
 }
 
 export function planDateRangeLabel(start: string, end = start) {
@@ -33,6 +41,18 @@ export function planDateRangeLabel(start: string, end = start) {
     return Number.isFinite(date.getTime()) ? date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : key;
   };
   return start === end ? label(start) : `${label(start)} – ${label(end)}`;
+}
+
+export function sharedPlanningWindowForSave(
+  saved: Pick<SharedPlan, 'stops' | 'dateStart' | 'dateEnd' | 'timeWindow'>,
+  edited: Pick<SharedPlan, 'dateStart' | 'dateEnd' | 'timeWindow'>,
+) {
+  const original = scheduleFromFirstArrival({ ...saved, firstArrival: saved.stops[0]?.arrivalTime });
+  if (edited.timeWindow !== original.timeWindow) return edited;
+  // The picker uses the first arrival's date. A legacy window can start the night before.
+  const offset = Date.parse(saved.dateStart) - Date.parse(original.dateStart);
+  const windowDate = (key: string) => offset ? new Date(Date.parse(key) + offset).toISOString().slice(0, 10) : key;
+  return { dateStart: windowDate(edited.dateStart), dateEnd: windowDate(edited.dateEnd), timeWindow: saved.timeWindow };
 }
 
 // Keep today's and ongoing multi-day plans in Future until their final date ends.

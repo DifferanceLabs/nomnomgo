@@ -4,11 +4,12 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { getAlphaAccount } from '../data/accountStorage';
 import { startForegroundRefresh } from '../data/foregroundRefresh';
-import { listSharedPlans, planDateRangeLabel, type SharedPlanSummary } from '../data/sharedPlans';
+import { listSharedPlans, type SharedPlanSummary } from '../data/sharedPlans';
 import { dismissHomePlan, loadHomePlanDismissals, upcomingHomePlans, type HomePlanDismissals } from '../data/homePlans';
 import { radii, spacing, typography, type NomNomGoTheme } from './theme';
 import { ActionButton } from './primitives';
 import { planStatusLabel } from '../domain/plan';
+import { SharedPlanCardSchedule } from './SharedPlanCardSchedule';
 
 export function SharedPlanActivity({ onOpenPlan }: { onOpenPlan: (id?: string) => void }) {
   const { theme: { colors } } = useTheme();
@@ -63,7 +64,7 @@ export function SharedPlanActivity({ onOpenPlan }: { onOpenPlan: (id?: string) =
     {saveError ? <Text accessibilityRole="alert" style={styles.hint}>{saveError}</Text> : null}
     {upcoming.slice(0, 3).map((plan) => <View style={styles.plan} key={plan.id}>
       <TouchableOpacity style={styles.planBody} accessibilityRole="button" accessibilityLabel={`Open ${plan.title}`} onPress={() => onOpenPlan(plan.id)}>
-        <Text style={styles.date}>{planDateRangeLabel(plan.dateStart, plan.dateEnd)}{plan.timeWindow ? ` · ${plan.timeWindow}` : ''}</Text>
+        <SharedPlanCardSchedule plan={plan} style={styles.date} />
         <Text style={styles.planTitle}>{plan.title}</Text>
         <Text style={styles.hint}>{plan.locationLabel || 'Location to be decided'}</Text>
         <View style={styles.metadata}>

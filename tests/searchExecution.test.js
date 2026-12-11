@@ -6,6 +6,7 @@ const ts = require('typescript');
 const { SearchExecution, mapConcurrent, isSearchCancelled } = require('../.route-import-test-build/src/domain/searchExecution');
 const { areaSearchRadius, isInsideSearchArea, locationForArea, superchargerForSearchArea, METERS_PER_MILE } = require('../.route-import-test-build/src/domain/searchArea');
 const { currentHoursDisplay, readPlaceHours, PLACE_HOURS_FIELDS } = require('../.route-import-test-build/placeHours');
+const { itineraryClock: parseClockMinutes, formatItineraryClock } = require('../.route-import-test-build/src/domain/itinerary');
 
 function deferred() {
   let resolve;
@@ -388,7 +389,8 @@ test('shared editor restores stable stops, typed activity icons, single-clock ti
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText, sharedModule);
   context.sharedPlanStopKind = sharedModule.exports.sharedPlanStopKind;
-  for (const name of ['clockMinutes', 'clockTimeFromMinutes', 'formatClockTime', 'clockTimePlusMinutes', 'timeWindowFromStartClock', 'parseClockMinutes']) context[name] = appHandler(name, context);
+  context.parseClockMinutes = parseClockMinutes;
+  context.clockTimeFromMinutes = appHandler('clockTimeFromMinutes', context);
   const restore = appHandler('confirmedPlanFromSharedPlan', context);
   const result = restore({ title: 'Lunch', ownerId: 'owner', status: 'locked', intent: 'both', locationLabel: 'Downtown', dateStart: '2026-09-08', dateEnd: '2026-09-08', timeWindow: '1pm', suggestions: [], stops: [
     { id: 'stable', kind: 'food', place: { title: 'Tacos', provider: 'google_places', providerId: 'provider-id', latitude: 35, longitude: -82 }, durationMinutes: 75, arrivalTime: '1:20 PM' },
@@ -402,11 +404,36 @@ test('shared editor restores stable stops, typed activity icons, single-clock ti
   assert.equal(result.lockedArrivalTimes.stable.minutes, 20);
 });
 
+test('renaming a shared plan preserves missing stop timing and its named planning window', async () => {
+  const stop = { id: 'walk', place: { title: 'Park', provider: 'manual' } };
+  const sharedPlanningWindow = { dateStart: '2026-12-14', dateEnd: '2026-12-14', timeWindow: 'After dinner' };
+  const sharedEditor = { ...sharedPlanningWindow, id: 'outing', status: 'planning', stops: [stop] };
+  const plan = { title: 'Evening walk', stops: [{ key: 'walk', item: 'Park' }] };
+  const snapshot = appHandler('sharedEditorSnapshotFor', {});
+  assert.equal(snapshot(plan).timing, snapshot({ ...plan, title: 'New name' }).timing);
+  assert.notEqual(snapshot(plan).timing, snapshot({ ...plan, stops: [{ ...plan.stops[0], durationMinutes: 45 }] }).timing);
+  let saved;
+  const context = {
+    plan, sharedEditor, sharedPlanningWindow, sharedEditorDirty: true, sharedTimingChanged: false,
+    sharedEditorReadOnly: false, sharedEditorSavingRef: { current: false }, sharedEditorRef: {}, sharedEditorSnapshot: {},
+    sharedEditorSnapshotFor: snapshot, searchLocationLabel: 'Downtown', itineraryKindForStop: () => 'activity',
+    changeSharedItinerary: async (_, action, payload) => { saved = payload.details; return { ...sharedEditor, ...saved }; },
+    sharedStopTiming: () => assert.fail('A rename should not create arrivals'),
+    setSharedEditorSaving() {}, setSharedEditor() {}, setSharedEditorConflict() {}, showToast() {}, compactError: String,
+  };
+  const result = await appHandler('saveSharedEditor', context)();
+  assert.equal(result.title, 'Evening walk');
+  assert.equal(saved.timeWindow, 'After dinner');
+  assert.equal(saved.stops[0].arrivalTime, undefined);
+  assert.equal(saved.stops[0].durationMinutes, undefined);
+});
+
 test('date picker moves a multi-day plan across month boundaries without changing its time or locked plans', () => {
   const context = {
     isPlanLocked: false,
     activePlanDateRange: { start: '2026-09-07', end: '2026-09-09' },
     activePlanTimeWindow: '4:00 PM - 7:00 PM',
+    sharedEditor: null,
     selectedDateWindowRef: { current: 'today' }, customDateRangeRef: { current: null },
   };
   for (const name of ['formatDateInput', 'addLocalDays']) context[name] = appHandler(name, context);
@@ -436,8 +463,8 @@ test('date picker moves a multi-day plan across month boundaries without changin
 });
 
 test('editing the plan start shifts its window, including midnight, and protects locked plans', () => {
-  const context = {};
-  for (const name of ['clockMinutes', 'clockTimeFromMinutes', 'formatClockTime', 'clockTimePlusMinutes', 'timeWindowFromStartClock', 'parseClockMinutes', 'parsePlanningTimeWindow']) {
+  const context = { formatItineraryClock, parseClockMinutes };
+  for (const name of ['clockMinutes', 'clockTimeFromMinutes', 'timeWindowFromStartClock', 'parsePlanningTimeWindow']) {
     context[name] = appHandler(name, context);
   }
   let plan;
@@ -620,7 +647,8 @@ test('Now plans leave now and save the first arrival after travel, including the
     setPlan: (plan) => { active = plan; }, scrollToPlan: () => {},
     compactError: (error) => error.message, showAppNotice: (_, message) => assert.fail(message),
   });
-  for (const name of ['clockMinutes', 'clockTimeFromMinutes', 'formatClockTime', 'clockTimePlusMinutes', 'timeWindowFromStartClock', 'clockTimeFromDate', 'formatDateInput']) context[name] = appHandler(name, context);
+  context.formatItineraryClock = formatItineraryClock;
+  for (const name of ['clockMinutes', 'clockTimeFromMinutes', 'formatClockTime', 'timeWindowFromStartClock', 'clockTimeFromDate', 'formatDateInput']) context[name] = appHandler(name, context);
   for (const name of ['setSelectedDateWindow', 'setCustomDateRange', 'setSelectedTime', 'setResultMode', 'setPlanTimes', 'setArrivalTimes', 'setTimeEditorKey', 'setNowMode', 'setPlanSetupOpen', 'setHomeOpen', 'setSavedPlansLandingOpen', 'setSavedPlansOpen', 'setPlanSettingsOpen', 'setPreferencesOpen', 'setAdvancedPreferencesOpen', 'setCards', 'setHasInitiatedSearch']) context[name] = () => {};
   await appHandler('createNowPlanFromDestination', context)({ slot: 'food', item: { id: 'lunch', title: 'Lunch' }, category: 'Lunch' });
   assert.deepEqual(Array.from(saved.stops, (stop) => stop.item.id), ['charger-one', 'lunch']);

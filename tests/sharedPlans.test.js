@@ -47,7 +47,7 @@ before(async () => {
       const query = new URL(url).searchParams;
       const email = query.get('email').slice(3);
       const ids = query.get('plan_id').slice(4, -1).split(',');
-      const rows = (await db.query(`select m.plan_id, jsonb_build_object('revision',p.revision,'status',p.status,'cancellation_reason',p.cancellation_reason,'participants',
+      const rows = (await db.query(`select m.plan_id, jsonb_build_object('revision',p.revision,'status',p.status,'cancellation_reason',p.cancellation_reason,'details',p.details,'participants',
         (select jsonb_agg(jsonb_build_object('account_id',other.account_id,'email',other.email,'rsvp',other.rsvp,'joined_at',other.joined_at)) from public.nng_shared_members other where other.plan_id=p.id)) as plan
         from public.nng_shared_members m join public.nng_shared_plans p on p.id=m.plan_id where m.email=$1 and m.plan_id=any($2::uuid[])`, [email, ids])).rows;
       return {ok:true,json:async()=>rows};
@@ -75,6 +75,7 @@ test('shared creation is idempotent, server-owned and independent from personal 
   assert.equal(plan.title, details.title);
   assert.equal(plan.participants[0].role, 'owner');
   assert.equal(plan.participants[0].rsvp, 'going');
+  assert.equal((await ok('owner@example.com','plan.list')).plans[0].itineraryTiming, undefined);
   assert.equal((await ok('owner@example.com', 'plan.create', { sourceKey: 'draft-1', details })).plan.id, plan.id);
   assert.equal((await db.query('select * from public.nng_shared_plans')).rows.length, 1);
   assert.equal((await request('outsider@example.com','plan.get',{planId:plan.id})).statusCode, 404);
@@ -219,7 +220,21 @@ test('full itinerary saves preserve IDs and shared membership, reject stale edit
   assert.equal((await request('owner@example.com', 'plan.update', save)).statusCode, 409);
   assert.equal((await ok('friend@example.com', 'plan.get', { planId: shared.id })).plan.stops[0].arrivalTime, '4:20 PM');
   assert.equal((await request('owner@example.com', 'plan.update', { ...save, revision: shared.revision, details: { ...edit, stops: [edit.stops[0], edit.stops[0]] } })).statusCode, 400);
+  const shorterFinalStop = { ...edit.stops[1], durationMinutes: 45 };
+  shared = (await ok('owner@example.com', 'plan.update', {
+    ...save, revision: shared.revision, details: { ...edit, stops: [edit.stops[0], shorterFinalStop] },
+  })).plan;
   shared = (await ok('owner@example.com', 'plan.lock', { planId: shared.id, revision: shared.revision })).plan;
+  for (const email of ['owner@example.com', 'friend@example.com']) {
+    const summary = (await ok(email, 'plan.list')).plans.find(row => row.id === shared.id);
+    assert.equal(summary.status, 'locked');
+    assert.equal(summary.timeWindow, edit.timeWindow);
+    assert.deepEqual(summary.itineraryTiming, [
+      { arrivalTime: '4:20 PM', durationMinutes: 75 },
+      { arrivalTime: '5:50 PM', durationMinutes: 45 },
+    ]);
+    assert.equal(summary.stops, undefined);
+  }
   assert.equal((await request('owner@example.com', 'plan.update', { ...save, revision: shared.revision })).statusCode, 409);
 });
 

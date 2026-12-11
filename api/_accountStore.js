@@ -14,6 +14,14 @@ function homePlanUpdateKey(details = {}, status) {
   ])).digest('hex');
 }
 
+function itineraryTiming(stops) {
+  if (!Array.isArray(stops) || !stops.length) return undefined;
+  return stops.map(stop => ({
+    arrivalTime: typeof stop.arrivalTime === 'string' ? stop.arrivalTime : undefined,
+    durationMinutes: Number.isFinite(stop.durationMinutes) ? stop.durationMinutes : undefined,
+  }));
+}
+
 async function accountRpc(args) {
   const base = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -53,7 +61,7 @@ async function accountRpc(args) {
     const details = latest.details || {};
     return { ...plan, title: details.title ?? plan.title, locationLabel: details.locationLabel ?? plan.locationLabel,
       dateStart: details.dateStart ?? plan.dateStart, dateEnd: details.dateEnd || details.dateStart || plan.dateStart,
-      timeWindow: details.timeWindow, status: latest.status ?? plan.status,
+      timeWindow: details.timeWindow, itineraryTiming: itineraryTiming(details.stops), status: latest.status ?? plan.status,
       cancellationReason: latest.cancellation_reason ?? plan.cancellationReason ?? null,
       homeUpdateKey: homePlanUpdateKey(details, latest.status ?? plan.status), revision: latest.revision, participants,
       rsvp: participants.find((member) => member.displayName === args.p_email)?.rsvp };

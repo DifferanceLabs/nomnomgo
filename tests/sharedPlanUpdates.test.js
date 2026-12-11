@@ -12,6 +12,25 @@ function load(path, dependencies = {}) {
 const updates = load('src/data/sharedPlans.ts', { '../domain/itinerary': load('src/domain/itinerary.ts') });
 const { planLocationLabel } = load('src/domain/planLocation.ts');
 
+test('saving a shared itinerary preserves its planning window when only duration or date changes', () => {
+  const saved = {
+    dateStart: '2026-12-31', dateEnd: '2027-01-01', timeWindow: '11:00 PM - 2:00 AM',
+    stops: [{ arrivalTime: '12:30 AM', durationMinutes: 45 }],
+  };
+  const editor = { dateStart: '2027-01-01', dateEnd: '2027-01-02', timeWindow: '12:30 AM - 3:30 AM' };
+  const window = updates.sharedPlanningWindowForSave(saved, editor);
+  assert.equal(window.timeWindow, saved.timeWindow);
+  assert.equal(window.dateStart, saved.dateStart);
+  assert.equal(window.dateEnd, saved.dateEnd);
+  const moved = updates.sharedPlanningWindowForSave(saved, { ...editor, dateStart: '2027-01-12', dateEnd: '2027-01-13' });
+  assert.equal(moved.dateStart, '2027-01-11');
+  assert.equal(moved.dateEnd, '2027-01-12');
+  const rescheduled = { ...editor, timeWindow: '8:00 AM - 11:00 AM' };
+  assert.deepEqual(updates.sharedPlanningWindowForSave(saved, rescheduled), rescheduled);
+  const legacy = { ...saved, timeWindow: 'After dinner' };
+  assert.equal(updates.sharedPlanningWindowForSave(legacy, { ...editor, dateStart: saved.dateStart, dateEnd: saved.dateEnd }).timeWindow, 'After dinner');
+});
+
 test('plan location uses the common destination area, or the first stop when areas differ or span more than 25 km', () => {
   const food = { title: 'Dali food', address: '123 Main St, Murfreesboro, TN 37130, USA', latitude: 35.846, longitude: -86.39 };
   const activity = { title: 'Radical Escape Rooms', address: '456 Main St, Murfreesboro, TN 37130', latitude: 35.86, longitude: -86.4 };
@@ -54,13 +73,28 @@ test('older shared plans recover food icons without changing stops, explicit cat
   assert.equal(updates.sharedPlanStopKind(plan, { ...titled('Gyros King'), id: 'food-place-123' }), 'food');
 });
 
-test('shared header reports the first arrival and actual finish without modifying a locked plan', () => {
+test('shared summary and detail use the same stop times and keep the original planning window', () => {
   const plan = { status: 'locked', dateStart: '2026-09-09', dateEnd: '2026-09-09', timeWindow: '1:00 PM - 4:00 PM', stops: [
     { arrivalTime: '1:41 PM', durationMinutes: 75 }, { arrivalTime: '3:12 PM', durationMinutes: 90 },
   ] };
   const before = JSON.stringify(plan);
-  assert.equal(updates.sharedPlanSchedule(plan).timeLabel, '1:41 PM – 4:42 PM');
+  const { stops, ...summary } = plan;
+  const schedule = updates.sharedPlanSchedule(plan);
+  assert.deepEqual(updates.sharedPlanSchedule({ ...summary, itineraryTiming: stops }), schedule);
+  assert.equal(schedule.timeLabel, 'Starts 1:41 PM · Est. finish 4:42 PM');
+  assert.equal(schedule.planningWindowLabel, 'Planning window 1:00 PM - 4:00 PM');
+  assert.equal(updates.sharedPlanSchedule({ ...summary, itineraryTiming: [{ arrivalTime: '1:41 PM', durationMinutes: 30 }] }).finishTime, '2:11 PM');
   assert.equal(JSON.stringify(plan), before);
+});
+
+test('an older list or free-form window never substitutes availability for estimated finish', () => {
+  const plan = { dateStart: '2026-09-09', timeWindow: 'After school' };
+  const schedule = updates.sharedPlanSchedule(plan);
+  assert.equal(schedule.dateEnd, plan.dateStart);
+  assert.equal(schedule.timeLabel, undefined);
+  assert.equal(schedule.planningWindowLabel, 'Planning window After school');
+  assert.equal(updates.sharedPlanSchedule({ ...plan, stops: [{ arrivalTime: '3:15 pm' }] }).timeLabel, 'Starts 3:15 PM');
+  assert.equal(updates.sharedPlanSchedule({ ...plan, timeWindow: undefined }).planningWindowLabel, undefined);
 });
 
 test('Future includes today and ongoing trips; Past is newest first, with local midnight boundaries', () => {
