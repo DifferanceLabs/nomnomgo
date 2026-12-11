@@ -4,7 +4,7 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, TouchableOp
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getAlphaAccount } from '../data/accountStorage';
-import { changeSharedPlan, changedSharedRsvps, createSharedPlan, getSharedPlan, groupPlansByDate, itineraryAcknowledgmentLabel, listSharedPlans, newerSharedPlan, planDateRangeLabel, sharedPlanSchedule, sharedPlanUrl, sharedPlanDraftError, sharedRsvpLabel, type SharedPlan, type SharedPlanDraft, type SharedPlanSummary } from '../data/sharedPlans';
+import { changeSharedPlan, changedSharedRsvps, createSharedPlan, getSharedPlan, groupPlansByDate, itineraryAcknowledgmentLabel, listSharedPlans, newerSharedPlan, planDateRangeLabel, sharedOutingActionContext, sharedPlanSchedule, sharedPlanUrl, sharedPlanDraftError, sharedRsvpLabel, type SharedPlan, type SharedPlanDraft, type SharedPlanSummary } from '../data/sharedPlans';
 import { startForegroundRefresh } from '../data/foregroundRefresh';
 import { ActionButton as Button, BottomNavigation, RsvpControl } from './primitives';
 import { RsvpBadge, RsvpSummary } from './RsvpSummary';
@@ -117,15 +117,17 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
   }, [selectedId, account.id]);
 
   const mutate = async (action: string, data: Record<string, unknown> = {}, base = plan) => {
-    if (!base || base.status === 'canceled' || planRef.current?.status === 'canceled' || busyRef.current || syncError) return false;
+    if (!base || planRef.current?.id !== base.id || base.status === 'canceled' || planRef.current.status === 'canceled' || busyRef.current || syncError) return false;
     busyRef.current = true; setBusy(true); setNotice('');
     try {
       const incoming = await changeSharedPlan(base, action, data);
+      if (planRef.current?.id !== base.id) return false;
       planRef.current = newerSharedPlan(planRef.current, incoming); setPlan(planRef.current);
       setUpdated(new Date().toLocaleTimeString());
       if (action === 'plan.rsvp') setNotice(`RSVP saved: ${sharedRsvpLabel(String(data.rsvp))}`);
       return true;
     } catch (error) {
+      if (planRef.current?.id !== base.id) return false;
       setNotice(errorText(error));
       if ([401, 403, 404].includes(statusOf(error) || 0)) { setSyncError(errorText(error)); planRef.current = null; setPlan(null); }
       return false;
@@ -236,7 +238,7 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
       </View> : null}
 
       {plan && !editing && owner && !canceled && !plan.outingCompleted && (section === 'people' || !onOpenEditor) ? <PlanCancellationControl
-        key={plan.id} planTitle={plan.title} revision={plan.revision} disabled={busy || !!syncError}
+        key={plan.id} outing={sharedOutingActionContext(plan, account.email)} revision={plan.revision} disabled={busy || !!syncError}
         onConfirm={(cancellationReason, revision) => mutate('plan.cancel', { cancellationReason }, { ...plan, revision: revision ?? plan.revision })} /> : null}
       {plan && !editing && section === 'people' ? <>
         {section === 'people' ? <View style={styles.card}>

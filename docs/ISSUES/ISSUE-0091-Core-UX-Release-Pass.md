@@ -12,6 +12,7 @@ Exercise active Now, Later, plan editing, discovery, saved plans, local particip
 
 ## Acceptance Criteria
 
+- Show the outing's name, date or date range, and group at cancellation and feedback. When two outings have similar names, confirming cancellation or saving feedback changes only the outing identified beside the action. Switching plans dismisses any cancellation confirmation for the previous outing.
 - Home, Plans, Plan and Friends show the same estimated finish after the organizer changes a stop duration, locks the plan and either member reopens it. The saved planning window has its own label. Incomplete timing data leaves the finish unknown, and an overnight finish identifies the following day.
 - After saving a personal itinerary and then changing its lock state, the save control reflects whether the stored copy matches. Saving again and loading the same copy restores the intended lock state, stop order and durations.
 - An organizer can record that a shared outing fell through. A participant reopening the outing sees its canceled status. See [ISSUE-0010](ISSUE-0010-Reopen-Or-Cancel-Plan.md) for the group behavior.
@@ -39,6 +40,8 @@ Exercise active Now, Later, plan editing, discovery, saved plans, local particip
 - Production is verified through GitHub, Vercel, and an unauthenticated gate probe.
 
 ## Validation
+
+- On December 11, separate organizer and invitee browser sessions compared similarly named Sunday dinners on December 13 and December 20. The organizer canceled the first, then the invitee left feedback on the second after completion. Database snapshots verified each action against the outing ID and the unchanged control outings. A personal save linked to a renamed shared outing showed its current shared details. Switching outings dismissed the previous cancellation reason and confirmation.
 
 - In the December 11 finish-time retest, the desktop organizer extended an 11:30 PM stop from 30 to 45 minutes and locked the plan. After reopening, the organizer and a mobile-web invitee both saw **12:15 AM (next day)** and **Planning window 11:00 PM - 2:00 AM** on Home, Plans, Plan and Friends. An older plan with a Dinner window and no stop times showed Dinner without a numerical finish on all four invitee screens. The two Chromium sessions used the local release build and an isolated account database.
 

@@ -369,6 +369,68 @@ test('a double tap on Unlock waits for one reopen request without showing a stal
   assert.equal(opened.status,'planning');assert.equal(error,undefined);assert.equal(context.sharedStatusChangingRef.current,false);
 });
 
+test('canceling is bound to the reviewed shared plan even if another similar outing opens', async () => {
+  const selected = { id: 'mon', title: 'Market lunch', revision: 3, status: 'planning' };
+  const sibling = { id: 'tue', title: 'Market lunch', revision: 3, status: 'planning' };
+  const pending = deferred();
+  const writes = [];
+  const context = {
+    sharedEditor: selected, sharedEditorRef: { current: selected }, sharedEditorDirty: false, sharedEditorReadOnly: false,
+    sharedStatusChangingRef: { current: false }, sharedEditorSavingRef: { current: false },
+    setSharedStatusChanging() {}, setSharedEditorConflict() {},
+    changeSharedPlan: (plan, action) => { writes.push([plan.id, action]); return pending.promise; },
+    openSharedPlanEditor: () => assert.fail('A late response should not replace the newer screen'),
+  };
+  const cancel = appHandler('cancelSharedOuting', context);
+  assert.equal(await cancel('', 2), false);
+  const result = cancel('', 3);
+  context.sharedEditorRef.current = sibling;
+  pending.resolve({ ...selected, status: 'canceled', revision: 4 });
+  assert.equal(await result, true);
+  assert.deepEqual(writes, [['mon', 'plan.cancel']]);
+  assert.equal(await cancel('', 3), false);
+});
+
+test('confirming cancellation saves pending edits on the reviewed outing and checks its resulting identity', async () => {
+  const old = { id: 'market', title: 'Lunch', revision: 1, status: 'planning' };
+  const saved = { ...old, title: 'Lunch at the market', revision: 2 };
+  const reviewed = { title: saved.title, dateLabel: 'Dec 13', groupLabel: 'You, Sam' };
+  const calls = [];
+  const ctx = {
+    sharedEditor: old, sharedEditorRef: { current: old }, sharedEditorDirty: true, sharedEditorReadOnly: false,
+    sharedStatusChangingRef: { current: false }, sharedEditorSavingRef: { current: false },
+    cancelActionContext: reviewed, feedbackAccount: { email: 'owner@example.invalid' },
+    saveSharedEditor: async () => saved, sharedOutingActionContext: () => ({ ...reviewed, groupLabel: 'You, River' }),
+    setSharedStatusChanging() {}, setSharedEditorConflict() {}, openSharedPlanEditor() {},
+    changeSharedPlan: async (plan, action) => { calls.push([plan.id, plan.revision, action]); return plan; },
+  };
+  const cancel = appHandler('cancelSharedOuting', ctx);
+  assert.equal(await cancel('', 1), false);
+  assert.deepEqual(calls, []);
+  ctx.sharedOutingActionContext = () => reviewed;
+  assert.equal(await cancel('', 1), true);
+  assert.deepEqual(calls, [['market', 2, 'plan.cancel']]);
+});
+
+test('personal feedback uses the persisted source key and resolves only that outing’s companions', () => {
+  const context = { savedOutingKey: item => item.outingKey || item.id, unique: items => [...new Set(items)] };
+  const resolve = appHandler('personalFeedbackRecord', context);
+  const group = appHandler('personalOutingGroup', context);
+  const first = { title: 'Market lunch', id: 'a', outingKey: 'mon', owner: 'Mo', source: 'saved', starter: { people: ['x'] } };
+  const second = { ...first, id: 'b', outingKey: 'tue', starter: { people: ['y'] } };
+  const updated = { title: 'Market lunch', id: 'mon', owner: 'Mo', participants: ['Mo', 'Ray'] };
+  const directory = [{ id: 'x', label: 'Lee' }, { id: 'y', label: 'Pax' }];
+  assert.equal(resolve('tue', 'b', [first, second], [updated], 'Mo'), second);
+  assert.equal(resolve('mon', 'a', [first, second], [updated], 'Mo'), first);
+  assert.equal(resolve('mon', undefined, [first, second], [updated], 'Mo'), updated);
+  assert.equal(resolve('mon', 'a', [first, second], [updated], 'another account'), undefined);
+  assert.equal(group(first, directory), 'You, Lee');
+  assert.equal(group(second, directory), 'You, Pax');
+  assert.equal(group(second, []), 'You, 1 private companion');
+  assert.equal(group(updated, directory), 'You, Ray');
+  assert.equal(group({ ...first, starter: undefined }, directory), 'Just you');
+});
+
 test('the first Friends action opens RSVPs directly after creating the shared plan', async () => {
   let workspace;
   const context = {
@@ -415,7 +477,7 @@ test('renaming a shared plan preserves missing stop timing and its named plannin
   let saved;
   const context = {
     plan, sharedEditor, sharedPlanningWindow, sharedEditorDirty: true, sharedTimingChanged: false,
-    sharedEditorReadOnly: false, sharedEditorSavingRef: { current: false }, sharedEditorRef: {}, sharedEditorSnapshot: {},
+    sharedEditorReadOnly: false, sharedEditorSavingRef: { current: false }, sharedEditorRef: { current: sharedEditor }, sharedEditorSnapshot: {},
     sharedEditorSnapshotFor: snapshot, searchLocationLabel: 'Downtown', itineraryKindForStop: () => 'activity',
     changeSharedItinerary: async (_, action, payload) => { saved = payload.details; return { ...sharedEditor, ...saved }; },
     sharedStopTiming: () => assert.fail('A rename should not create arrivals'),

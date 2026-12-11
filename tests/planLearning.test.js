@@ -43,10 +43,17 @@ test('an empty draft is neutral; first saved selection commits once and captures
 });
 test('publication retains identity; revoked and unrelated members have no learning access',async()=>{
  const details={dateStart:'2026-10-20',dateEnd:'2026-10-20',title:'Test',intent:'both',stops:[{id:'s',kind:'food',place:{provider:'manual',providerId:'p2',title:'Cafe two'}}]};
+ assert.equal((await call('nng_learning',a,'learn.outing',{sourceKey})).sharedContext,null);
  const response=await call('nng_shared',a,'plan.create',{sourceKey,details});sharedId=response.plan.id;
  assert.equal((await query('select * from nng_outings')).length,1);
  assert.equal((await call('nng_learning',b,'learn.outing',{sharedId})).status,404);
  await call('nng_shared',a,'plan.invite',{planId:sharedId,email:b}); await call('nng_shared',b,'plan.get',{planId:sharedId});
+ const sharedContext = { title: 'Test', dateStart: '2026-10-20', dateEnd: '2026-10-20', people: [a, b] };
+ assert.deepEqual((await call('nng_learning',a,'learn.outing',{sourceKey})).sharedContext, sharedContext);
+ assert.deepEqual((await call('nng_learning',b,'learn.outing',{sharedId})).sharedContext, sharedContext);
+ const otherOwnersKey = await call('nng_learning',b,'learn.outing',{sourceKey});
+ assert.equal(otherOwnersKey.status,404);
+ assert.equal(otherOwnersKey.sharedContext,undefined);
  assert.equal((await call('nng_learning',b,'learn.complete',{sharedId})).status,403);
  assert.equal((await call('nng_learning',b,'learn.feedback',{sharedId,value:'more'})).status,409);
  await call('nng_learning',a,'learn.complete',{sharedId});await call('nng_learning',a,'learn.complete',{sharedId});
@@ -140,4 +147,32 @@ test('venue review batches require a granted actor, deduplicate, share AI reserv
  assert.equal(await claim(adminJob.id,3),null);
  assert.equal((await query("select nng_review_claim($1,'2020-01-01',null,3,30,$2) j",[adminJob.id,[admin]]))[0].j.id,adminJob.id);
  assert.equal(await count(),initialCount);
+});
+
+test('cancellation and feedback on similarly named outings affect only the selected outing', async () => {
+  const outings = [
+    { key: 'context-lunch-1', title: 'Saturday lunch', date: '2026-12-05' },
+    { key: 'context-lunch-2', title: 'Saturday lunches', date: '2026-12-12' },
+  ];
+  const [first, second] = await Promise.all(outings.map(async ({ key, title, date }) => {
+    const result = await call('nng_shared', a, 'plan.create', {
+      sourceKey: key, details: { title, dateStart: date, dateEnd: date, intent: 'food', stops: [] },
+    });
+    return result.plan;
+  }));
+  const read = (id) => call('nng_learning', a, 'learn.outing', { sharedId: id });
+  const beforeSecond = await read(second.id);
+  const canceled = await call('nng_shared', a, 'plan.cancel', { planId: first.id, revision: first.revision });
+  assert.equal(canceled.plan.status, 'canceled');
+  assert.deepEqual(await read(second.id), beforeSecond);
+  const canceledState = await read(first.id);
+  assert.equal(canceledState.canceled, true);
+  assert.equal(canceledState.sharedContext.title, outings[0].title);
+
+  const completed = await call('nng_learning', a, 'learn.complete', { sourceKey: outings[1].key });
+  const feedback = await call('nng_learning', a, 'learn.feedback', { sourceKey: outings[1].key, value: 'different' });
+  assert.equal(completed.completed, true);
+  assert.deepEqual(feedback.sharedContext, { title: outings[1].title, dateStart: outings[1].date, dateEnd: outings[1].date, people: [a] });
+  assert.equal((await read(second.id)).feedback, 'different');
+  assert.deepEqual(await read(first.id), canceledState);
 });

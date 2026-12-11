@@ -22,7 +22,7 @@ import * as Location from 'expo-location';
 import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import AsyncStorage, { getAlphaAccount, initializeAlphaAccount, signOutAlphaAccount, subscribeAccountSaveError } from './src/data/accountStorage';
+import AsyncStorage, { accountRequest, getAlphaAccount, initializeAlphaAccount, signOutAlphaAccount, subscribeAccountSaveError } from './src/data/accountStorage';
 import { AlphaAccountPanel } from './src/ui/AlphaAccountPanel';
 import { FriendsPanel } from './src/ui/FriendsPanel';
 import { RsvpBadge, RsvpSummary } from './src/ui/RsvpSummary';
@@ -34,7 +34,7 @@ import type { StarterOuting } from './src/domain/starterOuting';
 import { starterCandidates } from './src/domain/starterSearch';
 import { venueFacts } from './src/domain/venueFacts';
 import { OutingFeedback } from './src/ui/OutingFeedback';
-import type { StarterSelection } from './src/domain/planStarters';
+import type { StarterProfile, StarterSelection } from './src/domain/planStarters';
 import { HomeStart } from './src/ui/HomeStart';
 import { SharedPlansScreen } from './src/ui/SharedPlansScreen';
 import { PlanWorkspaceHeader } from './src/ui/PlanWorkspaceHeader';
@@ -43,7 +43,7 @@ import { PlanCancellationControl } from './src/ui/PlanCancellationControl';
 import { GettingThereRow, type GettingThereSummary } from './src/ui/GettingThereRow';
 import { planLocationLabel } from './src/domain/planLocation';
 import { startForegroundRefresh } from './src/data/foregroundRefresh';
-import { changeSharedItinerary, changeSharedPlan, createSharedPlan, getSharedPlan, newerSharedPlan, sharedItinerarySignature, sharedPlanningWindowForSave, sharedPlanSchedule, sharedPlanStopKind, sharedPlanUrl, planIdFromUrl, planDateRangeLabel, type SharedPlan, type SharedPlanDraft } from './src/data/sharedPlans';
+import { changeSharedItinerary, changeSharedPlan, createSharedPlan, getSharedPlan, newerSharedPlan, sharedItinerarySignature, sharedOutingActionContext, sharedPlanningWindowForSave, sharedPlanSchedule, sharedPlanStopKind, sharedPlanUrl, planIdFromUrl, planDateRangeLabel, type SharedPlan, type SharedPlanDraft } from './src/data/sharedPlans';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Sortable, { type DropIndicatorComponentProps, type SortableFlexDragEndParams } from 'react-native-sortables';
 import Animated, { useAnimatedRef, useAnimatedStyle } from 'react-native-reanimated';
@@ -2951,6 +2951,21 @@ function sharedEditorSnapshotFor(plan: ConfirmedPlan) {
     plan: JSON.stringify(plan),
     timing: JSON.stringify([plan.timeWindow, plan.stops.map(stop => [stop.key, stop.durationMinutes, stop.travelMode])]),
   };
+}
+
+function personalFeedbackRecord(sourceKey: string, savedId: string | undefined, saved: SavedPlan[], beta: BetaPlanRecord[], owner: string) {
+  const matching = saved.filter(item => item.source === 'saved' && item.owner === owner && savedOutingKey(item) === sourceKey);
+  return matching.find(item => item.id === savedId) || beta.find(item => item.owner === owner && item.id === sourceKey) || matching[0];
+}
+
+function personalOutingGroup(record: SavedPlan | BetaPlanRecord, directory: StarterProfile['people']) {
+  const memberNames = ('participants' in record ? record.participants : record.invitees) || [];
+  const companionIds = unique(record.starter?.people || []);
+  const labels = companionIds.map(id => directory.find(person => person.id === id)?.label);
+  const names = unique([...memberNames, ...labels].filter((name): name is string => !!name && name !== record.owner));
+  const missing = labels.filter(label => !label).length;
+  if (missing) names.push(`${missing} private companion${missing === 1 ? '' : 's'}`);
+  return names.length ? ['You', ...names].join(', ') : 'Just you';
 }
 
 function confirmedPlanFromSharedPlan(shared: SharedPlan): ConfirmedPlan {
@@ -6609,6 +6624,40 @@ function NomNomGoApp() {
     return absoluteDateRangeLabel(range.start, range.end) || new Date(saved.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric' });
   };
 
+  const feedbackAccount = getAlphaAccount();
+  const feedbackSourceKey = sharedEditor ? undefined : plan.sharedPlanId || plan.savedPlanId;
+  const personalRecord = feedbackAccount && feedbackSourceKey
+    ? personalFeedbackRecord(feedbackSourceKey, plan.savedPlanId, savedPlans, betaPlans, feedbackAccount.email)
+    : undefined;
+  const companionAccount = personalRecord?.starter?.people.length ? feedbackAccount?.id : undefined;
+  const companionKey = personalRecord?.starter?.people.join(',') || '';
+  const [feedbackPeople, setFeedbackPeople] = useState<{ account: string; people: StarterProfile['people'] }>();
+  useEffect(() => {
+    if (!companionAccount) return;
+    let active = true;
+    accountRequest<StarterProfile>({ action: 'learn.profile' }).then(profile => {
+      if (active) setFeedbackPeople({ account: companionAccount, people: profile.people });
+    }).catch(() => { /* The saved number of companions is still available offline. */ });
+    return () => { active = false; };
+  }, [companionAccount, companionKey]);
+
+  const savedActionContext = (() => {
+    if (sharedEditor) return sharedOutingActionContext(sharedEditor, feedbackAccount?.email);
+    if (!personalRecord) return undefined;
+    let start = personalRecord.planDateStart;
+    let end = personalRecord.planDateEnd;
+    if ('planTimes' in personalRecord) {
+      const range = dateRangeForSavedPlan(personalRecord);
+      const firstStop = personalRecord.stops[0];
+      const arrival = firstStop && savedArrivalClockTime(personalRecord, firstStop);
+      const dates = scheduleFromFirstArrival({ dateStart: range.start, dateEnd: range.end, timeWindow: personalRecord.timeWindow,
+        firstArrival: arrival && formatItineraryClock(clockMinutes(arrival)) });
+      start = dates.dateStart; end = dates.dateEnd;
+    }
+    return { title: personalRecord.title, dateLabel: start ? planDateRangeLabel(start, end || start) : 'Date not set',
+      groupLabel: personalOutingGroup(personalRecord, feedbackPeople?.account === feedbackAccount?.id ? feedbackPeople?.people || [] : []) };
+  })();
+
   const currentPlanContext = (contextStops: ItineraryStop[] = plan.stops) => {
     const contextPlanType = inferPlanType({
       planDateStart: activePlanDateRange.start,
@@ -6645,6 +6694,10 @@ function NomNomGoApp() {
   };
 
   const planTitle = plan.title || activeBetaPlan?.title || titleForPlanStops(plan.stops);
+  const cancelActionContext = sharedEditorDirty && savedActionContext && sharedEditor && sharedSchedule
+    ? { ...savedActionContext, title: plan.title || sharedEditor.title,
+        dateLabel: planDateRangeLabel(sharedSchedule.dateStart, sharedSchedule.dateEnd) }
+    : savedActionContext;
   const sharedEditorCanceled = sharedEditor?.status === 'canceled';
   const sharedEditorReadOnly = Boolean(sharedEditor && (sharedEditorCanceled || sharedEditor.ownerId !== getAlphaAccount()?.id));
   const isPlanLocked = plan.status === 'locked' || sharedEditorReadOnly;
@@ -6699,11 +6752,12 @@ function NomNomGoApp() {
         }),
       };
       const saved = await changeSharedItinerary(sharedEditor, 'plan.update', { details, replaceItinerary: true });
+      if (sharedEditorRef.current?.id !== sharedEditor.id) return null;
       sharedEditorSnapshot.current = snapshot;
       sharedEditorRef.current = saved; setSharedEditor(saved); setSharedEditorConflict(''); showToast('Plan saved');
       return saved;
     } catch (error) {
-      setSharedEditorConflict(`${compactError(error)} Your unsaved edits are still here.`);
+      if (sharedEditorRef.current?.id === sharedEditor.id) setSharedEditorConflict(`${compactError(error)} Your unsaved edits are still here.`);
       return null;
     } finally { sharedEditorSavingRef.current = false; setSharedEditorSaving(false); }
   };
@@ -7108,21 +7162,27 @@ function NomNomGoApp() {
   };
 
   const cancelSharedOuting = async (reason: string, reviewedRevision?: number) => {
-    if (!sharedEditor || sharedEditorReadOnly || sharedEditor.outingCompleted || sharedStatusChangingRef.current || sharedEditorSavingRef.current) return false;
-    if (reviewedRevision !== sharedEditor.revision) {
+    const base = sharedEditorRef.current;
+    if (!base || !sharedEditor || base.id !== sharedEditor.id || sharedEditorReadOnly ||
+        base.status === 'canceled' || base.outingCompleted || sharedStatusChangingRef.current || sharedEditorSavingRef.current) return false;
+    if (reviewedRevision !== base.revision) {
       setSharedEditorConflict('The plan changed. Review it before canceling.');
       return false;
     }
     sharedStatusChangingRef.current = true;
     setSharedStatusChanging(true);
     try {
-      const base = await saveSharedEditor();
-      if (!base) return false;
-      const canceled = await changeSharedPlan(base, 'plan.cancel', { cancellationReason: reason });
-      openSharedPlanEditor(canceled);
+      const reviewed = sharedEditorDirty ? await saveSharedEditor() : base;
+      if (!reviewed || sharedEditorRef.current?.id !== base.id || reviewed.id !== base.id) return false;
+      if (sharedEditorDirty && JSON.stringify(sharedOutingActionContext(reviewed, feedbackAccount?.email)) !== JSON.stringify(cancelActionContext)) {
+        setSharedEditorConflict('The outing details changed. Review them before canceling.');
+        return false;
+      }
+      const canceled = await changeSharedPlan(reviewed, 'plan.cancel', { cancellationReason: reason });
+      if (sharedEditorRef.current?.id === base.id) openSharedPlanEditor(canceled);
       return true;
     } catch (error) {
-      setSharedEditorConflict(compactError(error));
+      if (sharedEditorRef.current?.id === base.id) setSharedEditorConflict(compactError(error));
       return false;
     } finally {
       sharedStatusChangingRef.current = false;
@@ -9562,12 +9622,13 @@ function NomNomGoApp() {
 
                 </View>
 
-                {!sharedEditorCanceled && getAlphaAccount() && (sharedEditor || plan.sharedPlanId || plan.savedPlanId) ? <OutingFeedback
-                  key={sharedEditor?.id || plan.sharedPlanId || plan.savedPlanId} sharedId={sharedEditor?.id} sourceKey={plan.sharedPlanId || plan.savedPlanId}
+                {!sharedEditorCanceled && feedbackAccount && (sharedEditor || feedbackSourceKey) ? <OutingFeedback
+                  key={sharedEditor ? `shared:${sharedEditor.id}` : `personal:${feedbackSourceKey}`}
+                  outing={savedActionContext} sharedId={sharedEditor?.id} sourceKey={feedbackSourceKey}
                   onCompleted={sharedEditor ? () => setSharedEditor(current => current?.id === sharedEditor.id ? { ...current, outingCompleted: true } : current) : undefined}
                   onFavorite={raw=>setMemory({...INITIAL_MEMORY,...JSON.parse(raw)})} /> : null}
-                {sharedEditor && !sharedEditorReadOnly && !sharedEditor.outingCompleted ? (
-                  <PlanCancellationControl key={sharedEditor.id} planTitle={sharedEditor.title} revision={sharedEditor.revision}
+                {sharedEditor && cancelActionContext && !sharedEditorReadOnly && !sharedEditor.outingCompleted ? (
+                  <PlanCancellationControl key={JSON.stringify([sharedEditor.id, cancelActionContext])} outing={cancelActionContext} revision={sharedEditor.revision}
                     disabled={sharedEditorSaving || sharedStatusChanging} onConfirm={cancelSharedOuting} />
                 ) : null}
                 {!sharedEditorCanceled ? <View style={styles.itineraryFooterActions}>

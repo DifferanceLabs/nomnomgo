@@ -1,4 +1,4 @@
-import { accountRequest } from './accountStorage';
+import { accountRequest, type SharedOutingContext } from './accountStorage';
 import type { Plan, PlanParticipant, PlanStop } from '../domain/plan';
 import { inferItineraryStopKind, itineraryTimeEstimate, scheduleFromFirstArrival, type StopTiming } from '../domain/itinerary';
 
@@ -46,6 +46,23 @@ export function planDateRangeLabel(start: string, end = start) {
     return Number.isFinite(date.getTime()) ? date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : key;
   };
   return start === end ? label(start) : `${label(start)} – ${label(end)}`;
+}
+
+export function formatSharedOutingContext(context: SharedOutingContext, viewerEmail?: string) {
+  const dates = scheduleFromFirstArrival({ ...context, dateEnd: context.dateEnd || context.dateStart });
+  const people = context.people.map(name => name === viewerEmail ? 'You' : name);
+  return {
+    title: context.title,
+    dateLabel: planDateRangeLabel(dates.dateStart, dates.dateEnd),
+    groupLabel: people.length === 1 && people[0] === 'You' ? 'Just you' : people.join(', ') || 'Group unavailable',
+  };
+}
+
+export function sharedOutingActionContext(plan: SharedPlan, viewerEmail?: string) {
+  return formatSharedOutingContext({
+    title: plan.title, dateStart: plan.dateStart, dateEnd: plan.dateEnd, timeWindow: plan.timeWindow,
+    firstArrival: plan.stops[0]?.arrivalTime, people: plan.participants.map(person => person.displayName),
+  }, viewerEmail);
 }
 
 export function sharedPlanningWindowForSave(

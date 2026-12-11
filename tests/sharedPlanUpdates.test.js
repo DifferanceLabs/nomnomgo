@@ -179,6 +179,7 @@ function sharedPlanScreenFixture() {
   shared['./primitives'] = load('src/ui/primitives.tsx', shared);
   shared['./RsvpSummary'] = load('src/ui/RsvpSummary.tsx', shared);
   shared['./PlanWorkspaceHeader'] = load('src/ui/PlanWorkspaceHeader.tsx', shared);
+  shared['./OutingActionSummary'] = load('src/ui/OutingActionSummary.tsx', shared);
   shared['./PlanCancellationControl'] = load('src/ui/PlanCancellationControl.tsx', shared);
   shared['./LockedItineraryAcknowledgment'] = load('src/ui/LockedItineraryAcknowledgment.tsx', shared);
   let viewer = 'owner';
@@ -194,13 +195,34 @@ function sharedPlanScreenFixture() {
       initialPlan: { ...plan, ...fields }, initialSection, onClose() {},
     }));
   };
-  return { render, plan };
+  const renderCancellationReview = (outing, reviewedRevision, revision) => {
+    const { PlanCancellationControl } = load('src/ui/PlanCancellationControl.tsx', {
+      ...shared, react: { ...React, useState: initial => [initial === null ? { revision: reviewedRevision } : initial, () => {}] },
+    });
+    return renderToStaticMarkup(React.createElement(PlanCancellationControl, { outing, revision, onConfirm: async () => true }));
+  };
+  return { render, plan, renderCancellationReview };
 }
+
+test('cancellation confirmation names the outing, date and group and keeps stale reviews unconfirmable', () => {
+  const { renderCancellationReview } = sharedPlanScreenFixture();
+  const outing = { title: 'Dinner walk', dateLabel: 'Jun 5, 2027', groupLabel: 'You and Sam' };
+  const markup = renderCancellationReview(outing, 2, 2);
+  for (const text of ['Cancel Dinner walk for everyone?', outing.dateLabel, outing.groupLabel, 'Confirm cancellation']) {
+    assert.ok(markup.includes(text), text);
+  }
+  const stale = renderCancellationReview(outing, 2, 3);
+  assert.ok(stale.includes('Review updated outing'));
+  assert.ok(!stale.includes('Confirm cancellation'));
+});
 
 test('Friends preserves history and only offers cancellation to the organizer of an eligible outing', () => {
   const { render } = sharedPlanScreenFixture();
   for (const status of ['planning', 'locked']) {
-    assert.match(render({ status }), /Cancel outing/);
+    const page = render({ status });
+    const action = page.slice(page.indexOf('data-testid="outing-cancellation"'), page.indexOf('aria-label="Cancel outing"'));
+    for (const value of ['Museum visit', 'Dec 12, 2026', 'Guest']) assert.ok(action.includes(value), value);
+    assert.match(page, /Cancel outing/);
     assert.doesNotMatch(render({ status, outingCompleted: true }), /Cancel outing/);
     assert.doesNotMatch(render({ status }, 'member'), /Cancel outing/);
   }

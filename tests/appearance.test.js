@@ -20,20 +20,29 @@ const { readAppearancePreference, resolveAppearance } = load('src/ui/ThemeProvid
   react: { createContext: () => ({}) }, './theme': { themes },
 });
 
-test('a reopened outing exposes its saved feedback with a checked radio and a visible checkmark', () => {
+function renderOutingFeedback(state, outing, sharedId) {
   const React = require('react');
   const nativeWeb = require('react-native-web');
   const { renderToStaticMarkup } = require('react-dom/server');
   const themeProvider = { useTheme: () => ({ theme: themes.light }), useThemedStyles: () => ({}) };
   const dependencies = { react: React, 'react/jsx-runtime': require('react/jsx-runtime'), 'react-native': nativeWeb, './theme': theme, './ThemeProvider': themeProvider };
-  const primitives = load('src/ui/primitives.tsx', dependencies);
+  const { OutingFeedback } = load('src/ui/OutingFeedback.tsx', {
+    ...dependencies,
+    './primitives': load('src/ui/primitives.tsx', dependencies),
+    './OutingActionSummary': load('src/ui/OutingActionSummary.tsx', dependencies),
+    '../data/sharedPlans': load('src/data/sharedPlans.ts', { '../domain/itinerary': load('src/domain/itinerary.ts', {}) }),
+    '../data/accountStorage': { getAlphaAccount: () => ({ email: 'viewer@example.test' }) },
+    react: { ...React, useEffect() {}, useState: (initial) => [initial === null ? state : initial, () => {}] },
+  });
+  return renderToStaticMarkup(React.createElement(OutingFeedback, { outing, sharedId, onFavorite() {} }));
+}
+
+test('a reopened outing exposes its saved feedback with a checked radio and a visible checkmark', () => {
+  const outing = { title: 'Dinner walk', dateLabel: 'Jun 5, 2027', groupLabel: 'You and Sam' };
   for (const feedback of [null, 'more', 'different']) {
     const saved = { completed: true, owner: true, stops: [], feedback };
-    const { OutingFeedback } = load('src/ui/OutingFeedback.tsx', {
-      ...dependencies, './primitives': primitives,
-      react: { useEffect() {}, useState: (initial) => [initial === null ? saved : initial, () => {}] },
-    });
-    const markup = renderToStaticMarkup(React.createElement(OutingFeedback, { onFavorite() {} }));
+    const markup = renderOutingFeedback(saved, outing);
+    for (const value of [outing.title, outing.dateLabel, outing.groupLabel]) assert.ok(markup.includes(value));
     assert.match(markup, /role="radiogroup"/);
     for (const [value, label] of [['more', 'More like this'], ['different', 'Something different']]) {
       const startTag = markup.match(new RegExp('<[^>]+aria-label="' + label + '"[^>]*>'))[0];
@@ -42,6 +51,26 @@ test('a reopened outing exposes its saved feedback with a checked radio and a vi
       assert.equal(markup.includes('✓ ' + label), value === feedback);
     }
   }
+});
+
+test('feedback reached from a private save shows the linked shared outing and its actual group', () => {
+  const sharedContext = { title: 'Dinner walk', dateStart: '2027-06-18', dateEnd: '2027-06-19',
+    people: ['viewer@example.test', 'guest@example.test'] };
+  const fallback = { title: 'Dinner walks', dateLabel: 'Jun 5, 2027', groupLabel: 'Private family group' };
+  const state = { completed: true, owner: true, stops: [{ id: 'place', title: 'Park' }], sharedContext };
+  const markup = renderOutingFeedback(state, fallback);
+  for (const text of [sharedContext.title, '18', '19', 'guest@example.test', 'Favorite this place']) assert.ok(markup.includes(text), text);
+  for (const text of Object.values(fallback)) assert.ok(!markup.includes(text), text);
+  assert.doesNotMatch(renderOutingFeedback({ ...state, sharedContext: null }), /Something different|Favorite this place/);
+});
+
+test('an open shared feedback panel follows the refreshed plan details', () => {
+  const cached = { title: 'Saturday lunch', dateStart: '2026-12-12', people: ['viewer@example.test'] };
+  const state = { completed: true, owner: true, stops: [], sharedContext: cached };
+  const current = { title: 'Sunday lunch', dateLabel: 'Dec 13, 2026', groupLabel: 'You, guest@example.test' };
+  const markup = renderOutingFeedback(state, current, 'shared-outing');
+  for (const label of Object.values(current)) assert.ok(markup.includes(label), label);
+  assert.ok(!markup.includes(cached.title));
 });
 
 test('new, missing and invalid saved preferences default to System', () => {

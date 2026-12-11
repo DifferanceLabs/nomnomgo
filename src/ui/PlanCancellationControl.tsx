@@ -3,15 +3,16 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { ActionButton } from './primitives';
 import { useTheme, useThemedStyles } from './ThemeProvider';
 import type { NomNomGoTheme } from './theme';
+import { OutingActionSummary, type OutingActionContext } from './OutingActionSummary';
 
 type Props = {
-  planTitle: string;
+  outing: OutingActionContext;
   revision?: number;
   disabled?: boolean;
   onConfirm: (reason: string, reviewedRevision?: number) => Promise<boolean>;
 };
 
-export function PlanCancellationControl({ planTitle, revision, disabled, onConfirm }: Props) {
+export function PlanCancellationControl({ outing, revision, disabled, onConfirm }: Props) {
   const { theme: { colors } } = useTheme();
   const styles = useThemedStyles(createStyles);
   const [review, setReview] = useState<{ revision?: number } | null>(null);
@@ -36,10 +37,13 @@ export function PlanCancellationControl({ planTitle, revision, disabled, onConfi
     }
   };
 
-  if (!review) return <ActionButton label="Cancel outing" size="compact" disabled={disabled} onPress={() => setReview({ revision })} />;
+  if (!review) return <View testID="outing-cancellation" style={styles.panel}>
+    <OutingActionSummary outing={outing} />
+    <ActionButton label="Cancel outing" size="compact" disabled={disabled} onPress={() => setReview({ revision })} />
+  </View>;
 
-  return <View style={styles.panel}>
-    <Text accessibilityRole="header" style={styles.title}>Cancel {planTitle || 'this outing'} for everyone?</Text>
+  return <View testID="outing-cancellation" style={styles.panel}>
+    <OutingActionSummary outing={outing} heading={`Cancel ${outing.title} for everyone?`} />
     <Text style={styles.copy}>Everyone on the plan will see it as canceled. The itinerary and previous RSVPs will remain available.</Text>
     <Text style={styles.copy}>Reason (optional, visible to everyone on the plan)</Text>
     <TextInput accessibilityLabel="Cancellation reason" style={styles.input} value={reason} onChangeText={setReason}
@@ -57,7 +61,6 @@ export function PlanCancellationControl({ planTitle, revision, disabled, onConfi
 
 const createStyles = ({ colors }: NomNomGoTheme) => StyleSheet.create({
   panel: { gap: 10, padding: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceRaised, borderRadius: 12 },
-  title: { color: colors.textPrimary, fontSize: 17, fontWeight: '700' },
   copy: { color: colors.textSecondary, fontSize: 15, lineHeight: 21 },
   input: { color: colors.textPrimary, backgroundColor: colors.surface, borderColor: colors.borderStrong, borderWidth: 1, borderRadius: 10, padding: 12, minHeight: 48 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
