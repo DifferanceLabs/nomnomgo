@@ -239,9 +239,6 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
         </View>
       </View> : null}
 
-      {plan && !editing && owner && !canceled && !plan.outingCompleted && (section === 'people' || !onOpenEditor) ? <PlanCancellationControl
-        key={plan.id} outing={sharedOutingActionContext(plan, account.email)} revision={plan.revision} disabled={busy || !!syncError}
-        onConfirm={(cancellationReason, revision) => mutate('plan.cancel', { cancellationReason }, { ...plan, revision: revision ?? plan.revision })} /> : null}
       {plan && !editing && section === 'people' ? <>
         {section === 'people' ? <View style={styles.card}>
           <Text style={styles.title}>{canceled ? 'Your previous RSVP' : 'Your RSVP'}</Text>
@@ -294,6 +291,9 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
         </View>
         </> : null}
       </> : null}
+      {plan && !editing && owner && !canceled && !plan.outingCompleted && (section === 'people' || !onOpenEditor) ? <PlanCancellationControl
+        key={plan.id} outing={sharedOutingActionContext(plan, account.email)} revision={plan.revision} disabled={busy || !!syncError}
+        onConfirm={(cancellationReason, revision) => mutate('plan.cancel', { cancellationReason }, { ...plan, revision: revision ?? plan.revision })} /> : null}
       {updated && !syncError ? <Text style={styles.muted}>Updated {updated} · Syncs automatically while open</Text> : null}
     </ScrollView>
     {onNavigate ? <BottomNavigation<'home' | 'plans' | 'saved' | 'profile'> activeKey="plans" onSelect={(key) => navigate(() => key === 'plans' ? openPlan('') : onNavigate(key))} items={[

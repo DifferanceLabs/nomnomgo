@@ -219,10 +219,17 @@ test('cancellation confirmation names the outing, date and group and keeps stale
 test('Friends preserves history and only offers cancellation to the organizer of an eligible outing', () => {
   const { render } = sharedPlanScreenFixture();
   for (const status of ['planning', 'locked']) {
-    const page = render({ status });
-    const action = page.slice(page.indexOf('data-testid="outing-cancellation"'), page.indexOf('aria-label="Cancel outing"'));
-    for (const value of ['Museum visit', 'Dec 12, 2026', 'Guest']) assert.ok(action.includes(value), value);
-    assert.match(page, /Cancel outing/);
+    const page = render({ status, lockedVersion: status === 'locked' ? 1 : undefined });
+    const cancelIndex = page.indexOf('data-testid="outing-cancellation"');
+    assert.ok(page.includes('Your RSVP') && page.indexOf('Your RSVP') < cancelIndex);
+    if (status === 'locked') {
+      const acknowledgmentIndex = page.indexOf('Locked itinerary · Version 1');
+      assert.ok(acknowledgmentIndex >= 0 && acknowledgmentIndex < page.indexOf('Your RSVP'));
+    }
+    const action = page.slice(cancelIndex);
+    assert.match(action, /Museum visit · Dec 12, 2026/);
+    assert.match(action, /aria-label="Cancel outing, Museum visit, Dec 12, 2026"/);
+    assert.doesNotMatch(action, /Group ·/);
     assert.doesNotMatch(render({ status, outingCompleted: true }), /Cancel outing/);
     assert.doesNotMatch(render({ status }, 'member'), /Cancel outing/);
   }

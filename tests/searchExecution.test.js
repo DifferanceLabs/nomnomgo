@@ -482,9 +482,11 @@ test('shared editor restores stable stops, typed activity icons, single-clock ti
 
 test('renaming a shared plan preserves missing stop timing and its named planning window', async () => {
   const stop = { id: 'walk', place: { title: 'Park', provider: 'manual' } };
+  const coffee = { id: 'coffee', arrivalTime: '12:47 PM', durationMinutes: 40.5, place: { title: 'Coffee', provider: 'manual' } };
   const sharedPlanningWindow = { dateStart: '2026-12-14', dateEnd: '2026-12-14', timeWindow: 'After dinner' };
-  const sharedEditor = { ...sharedPlanningWindow, id: 'outing', status: 'planning', stops: [stop] };
-  const plan = { title: 'Evening walk', stops: [{ key: 'walk', item: 'Park' }] };
+  const sharedEditor = { ...sharedPlanningWindow, id: 'outing', status: 'planning', stops: [stop, coffee] };
+  const plan = { title: 'Evening walk', stops: [{ key: 'walk', item: 'Park' },
+    { key: 'coffee', item: 'Coffee', durationMinutes: 40.5 }] };
   const snapshot = appHandler('sharedEditorSnapshotFor', {});
   assert.equal(snapshot(plan).timing, snapshot({ ...plan, title: 'New name' }).timing);
   assert.notEqual(snapshot(plan).timing, snapshot({ ...plan, stops: [{ ...plan.stops[0], durationMinutes: 45 }] }).timing);
@@ -502,6 +504,66 @@ test('renaming a shared plan preserves missing stop timing and its named plannin
   assert.equal(saved.timeWindow, 'After dinner');
   assert.equal(saved.stops[0].arrivalTime, undefined);
   assert.equal(saved.stops[0].durationMinutes, undefined);
+  assert.equal(saved.stops[1].durationMinutes, coffee.durationMinutes);
+  assert.equal(saved.stops[1].arrivalTime, coffee.arrivalTime);
+});
+
+test('personal saved plans use the same exact durations in the editor and the saved signature', () => {
+  const context = { ...require('../.route-import-test-build/src/domain/itinerary'), planTimes: {}, cardToId: String,
+    defaultStopDurationMinutes: () => 75, dateRangeForSavedPlan: () => ({ start: '2026-12-12', end: '2026-12-12' }) };
+  for (const name of ['clockMinutes', 'storedStopDuration', 'durationForStop', 'savedPlanContentSignature']) {
+    context[name] = appHandler(name, context);
+  }
+  for (const [stored, legacy, expected] of [[40, 90, 40], [40.5, undefined, 40.5], [0, 7, 7],
+    [-3, 40.25, 40.25], [undefined, undefined, 75], [Infinity, NaN, 75]]) {
+    const stop = { key: 'stop', slot: 'activity', item: 'Museum', durationMinutes: stored };
+    context.planTimes.stop = legacy === undefined ? undefined : { hours: 0, minutes: legacy };
+    const saved = { id: 'personal', stops: [stop], planTimes: context.planTimes };
+    assert.equal(context.durationForStop(stop), expected);
+    assert.equal(JSON.parse(context.savedPlanContentSignature(saved)).stops[0].durationMinutes, expected);
+  }
+});
+
+test('explicit private edits retain a saved transfer while changing only the chosen duration', () => {
+  const plan = { status: 'draft', stops: [{ key: 'museum', durationMinutes: 40 }, { key: 'meal', durationMinutes: 7 }],
+    lockedArrivalTimes: { museum: { hours: 12, minutes: 0 }, meal: { hours: 13, minutes: 0 } } };
+  const context = { ...require('../.route-import-test-build/src/domain/itinerary'), plan, planTimes: {}, isPlanLocked: false,
+    routeStartLocation: undefined, sharedEditor: null, effectiveTravelModeForStop: () => 'car', estimateTravelMinutes: () => 4,
+    stopCoords: () => undefined, displayedArrivalTimeForStop: stop => plan.lockedArrivalTimes[stop.key],
+    setPlan: update => Object.assign(plan, update(plan)), setPlanTimes() {} };
+  for (const name of ['clockMinutes', 'clockTimeFromMinutes', 'stopTimeFromMinutes', 'storedStopDuration',
+    'durationForStop', 'itineraryTimelineInputs', 'updateStopDuration']) context[name] = appHandler(name, context);
+  assert.equal(context.itineraryTimelineInputs[1].travelMinutes, 20);
+  context.updateStopDuration('museum', 45);
+  assert.deepEqual(plan.stops.map(stop => stop.durationMinutes), [45, 7]);
+  assert.equal(plan.lockedArrivalTimes.meal.hours, 13);
+  assert.equal(plan.lockedArrivalTimes.meal.minutes, 5);
+});
+
+test('restarting an active private outing recovers exact saved timing and keeps local clocks out of share links', () => {
+  const museum = { key: 'd1', slot: 'activity', item: 'Museum' };
+  const lunch = { key: 'd2', slot: 'food', item: 'Lunch', durationMinutes: 7 };
+  const active = { id: 'outing', savedPlanId: 'copy', title: 'Day out', owner: 'Sam', participants: ['Sam'],
+    suggestions: [], status: 'finalized', stops: [museum, lunch] };
+  const saved = { id: 'copy', owner: 'Sam', source: 'saved', timeSchema: 'clock-arrivals-v1',
+    stops: [{ ...museum, key: 's1' }, { ...lunch, key: 's2' }], planTimes: { s1: { hours: 0, minutes: 40.5 } },
+    arrivalTimes: { s1: { hours: 12, minutes: 0 }, s2: { hours: 13, minutes: 0 } } };
+  const context = { ...require('../.route-import-test-build/src/domain/itinerary'), planTimes: {}, currentTesterName: 'Sam',
+    cardToId: String, currentPlanContext: () => ({}), titleForPlanStops: () => 'Day out', unique: values => [...new Set(values)] };
+  for (const name of ['clockMinutes', 'savedArrivalClockTime', 'storedStopDuration', 'confirmedPlanFromBetaRecord',
+    'cloneStopForSavedPlan', 'betaPlanRecordFromCurrentState', 'publicBetaPlanSnapshot', 'decodeBetaPlanSnapshot']) {
+    context[name] = appHandler(name, context);
+  }
+  context.plan = context.confirmedPlanFromBetaRecord(active, saved);
+  assert.equal(context.plan.stops[0].durationMinutes, 40.5);
+  assert.deepEqual(context.plan.lockedArrivalTimes.d2, saved.arrivalTimes.s2);
+  assert.equal(context.confirmedPlanFromBetaRecord(active, { ...saved, id: 'sibling' }).lockedArrivalTimes, undefined);
+  const record = JSON.parse(JSON.stringify(context.betaPlanRecordFromCurrentState(active)));
+  const restarted = context.confirmedPlanFromBetaRecord(record);
+  assert.equal(restarted.stops[0].durationMinutes, 40.5);
+  assert.deepEqual(restarted.lockedArrivalTimes.d2, saved.arrivalTimes.s2);
+  assert.equal(JSON.stringify(context.publicBetaPlanSnapshot(record)).includes('lockedArrivalTimes'), false);
+  assert.equal(context.decodeBetaPlanSnapshot(JSON.stringify(record)).lockedArrivalTimes, undefined);
 });
 
 test('date picker moves a multi-day plan across month boundaries without changing its time or locked plans', () => {

@@ -12,10 +12,12 @@ Exercise active Now, Later, plan editing, discovery, saved plans, local particip
 
 ## Acceptance Criteria
 
+- On a shared outing, routine controls use compact context. The viewer's RSVP appears before organizer cancellation.
+- Reading a saved stop preserves its recorded duration. A noon stop saved for 40 minutes with a 20-minute transfer still shows a 1 p.m. second arrival after closing and reopening the itinerary. An explicit duration edit can select the next quarter hour.
 - A venue card labels its existing add, suggestion or selected action. The map and exclusion actions remain identifiable and reachable on a narrow screen.
 - Saved plans distinguish **Load into planner** from **Delete saved plan**. Deleting still requires confirmation for the named copy.
 - Choosing **Invite someone new** brings the account invitation form into view. Opening and closing a plan invitation preserves its plan context. Keyboard users can return from Profile to the control that opened it.
-- Show the outing's name, date or date range, and group at cancellation and feedback. When two outings have similar names, confirming cancellation or saving feedback changes only the outing identified beside the action. Switching plans dismisses any cancellation confirmation for the previous outing.
+- Show the outing's name, date or date range, and group at final cancellation confirmation and beside feedback. When two outings have similar names, confirming cancellation or saving feedback changes only the outing identified beside the action. Switching plans dismisses any cancellation confirmation for the previous outing.
 - Home, Plans, Plan and Friends show the same estimated finish after the organizer changes a stop duration, locks the plan and either member reopens it. The saved planning window has its own label. Incomplete timing data leaves the finish unknown, and an overnight finish identifies the following day.
 - After saving a personal itinerary and then changing its lock state, the save control reflects whether the stored copy matches. Saving again and loading the same copy restores the intended lock state, stop order and durations.
 - An organizer can record that a shared outing fell through. A participant reopening the outing sees its canceled status. See [ISSUE-0010](ISSUE-0010-Reopen-Or-Cancel-Plan.md) for the group behavior.
@@ -43,6 +45,9 @@ Exercise active Now, Later, plan editing, discovery, saved plans, local particip
 - Production is verified through GitHub, Vercel, and an unauthenticated gate probe.
 
 ## Validation
+
+- On December 11, an organizer and invitee tested two similarly named outings on desktop Chromium and phone-sized WebKit. On Friends, RSVP came before cancellation. The final cancellation and feedback screens identified the intended outing by name, date and group. Canceling one outing and recording feedback on the other changed only their respective records.
+- Both sessions reopened a noon itinerary after a title edit, save and lock. The first visit still read 40 minutes, followed by a 20-minute drive, a 1:00 PM arrival and a 2:00 PM finish. Increasing that visit to 45 minutes moved the arrival and finish to 1:05 PM and 2:05 PM. The control outing kept its original times.
 
 - The December 11 design retest used desktop Chromium and phone-sized WebKit and Chromium with isolated accounts. Testers read the venue actions, loaded two similarly named saved copies, canceled a deletion, and deleted only the intended copy. Account and plan invitations opened with the form in view. Closing Profile returned focus to its header or navigation opener.
 

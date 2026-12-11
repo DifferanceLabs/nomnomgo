@@ -171,7 +171,23 @@ export function snapStopDurationMinutes(value: number) {
 }
 
 export function adjustStopDurationMinutes(value: number, direction: -1 | 1) {
-  return snapStopDurationMinutes(value + direction * DURATION_STEP_MINUTES);
+  if (direction === -1 && isValidStopDuration(value) && value <= MIN_STOP_DURATION_MINUTES) return value;
+  const steps = (isValidStopDuration(value) ? value : MIN_STOP_DURATION_MINUTES) / DURATION_STEP_MINUTES;
+  const nextStep = direction === 1 ? Math.floor(steps) + 1 : Math.ceil(steps) - 1;
+  return Math.max(MIN_STOP_DURATION_MINUTES, nextStep * DURATION_STEP_MINUTES);
+}
+
+export function isValidStopDuration(minutes: unknown): minutes is number {
+  return typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0;
+}
+
+export function travelBetweenRecordedStops(before: number, arrival: number, duration: number) {
+  const clockGap = (arrival - before + 1440) % 1440;
+  if (duration < 1440 || clockGap === 0) return Math.max(0, clockGap - duration);
+  // A clock without a date wraps during a multi-day stay. Count only the
+  // remaining leg, allowing for the recorded arrival's one-minute resolution.
+  const gap = clockGap - (duration % 1440);
+  return gap < -0.5 ? gap + 1440 : Math.max(0, gap);
 }
 
 export function calculateItineraryTimeline(inputs: readonly ItineraryTimelineInput[]) {
@@ -179,8 +195,8 @@ export function calculateItineraryTimeline(inputs: readonly ItineraryTimelineInp
   let previousArrivalMinutes: number | undefined;
 
   const stops: ItineraryTimelineStop[] = inputs.map((input, index) => {
-    const travelMinutes = Math.max(0, Math.round(Number.isFinite(input.travelMinutes) ? input.travelMinutes : 0));
-    const durationMinutes = snapStopDurationMinutes(input.durationMinutes);
+    const travelMinutes = Number.isFinite(input.travelMinutes) ? Math.max(0, input.travelMinutes) : 0;
+    const durationMinutes = isValidStopDuration(input.durationMinutes) ? input.durationMinutes : MIN_STOP_DURATION_MINUTES;
     const arrivalMinutes = input.overlapsPreviousArrival && previousArrivalMinutes !== undefined
       ? previousArrivalMinutes
       : index === 0 ? 0 : elapsedMinutes + travelMinutes;
@@ -250,7 +266,7 @@ export function itineraryTimeEstimate(stops: readonly StopTiming[]) {
   for (const stop of stops) {
     const arrival = itineraryClock(stop?.arrivalTime);
     const duration = stop?.durationMinutes;
-    if (arrival === undefined || typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) {
+    if (arrival === undefined || !isValidStopDuration(duration)) {
       return { startTime, finishTime: undefined };
     }
     // The planner gives overlapping stops the same arrival. A different
@@ -299,4 +315,16 @@ export function formatItineraryDuration(totalMinutes: number) {
   if (!hours) return `${remainder} min`;
   if (!remainder) return `${hours} hr`;
   return `${hours} hr ${remainder} min`;
+}
+
+/** Saved visits may use finer increments than the duration editor and travel estimates. */
+export function formatExactDuration(minutes: number) {
+  return Number.isInteger(minutes) ? formatItineraryDuration(minutes) : `${minutes} min`;
+}
+
+// Subtracting a fractional visit from clock minutes can produce floating-point noise.
+export function formatCalculatedDuration(minutes: number) {
+  const rounded = Number(minutes.toFixed(6));
+  const noise = Number.EPSILON * Math.max(1440, Math.abs(minutes));
+  return formatExactDuration(rounded > 0 && Math.abs(rounded - minutes) <= noise ? rounded : minutes);
 }

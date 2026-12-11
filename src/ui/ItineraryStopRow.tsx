@@ -16,10 +16,11 @@ import Animated, { FadeInDown, interpolateColor, useAnimatedStyle } from 'react-
 import Sortable, { useItemContext } from 'react-native-sortables';
 
 import {
+  DURATION_STEP_MINUTES,
   MIN_STOP_DURATION_MINUTES,
   adjustStopDurationMinutes,
-  formatItineraryDuration,
-  snapStopDurationMinutes,
+  formatCalculatedDuration,
+  formatExactDuration,
   type ItineraryStopKind,
 } from '../domain/itinerary';
 import type { TravelMode } from '../domain/plan';
@@ -229,13 +230,16 @@ export function ItineraryStopRow({
   const durationEditorOpen = !readOnly && expanded && (
     durationEditorExpanded ?? internalDurationEditorExpanded
   );
-  const safeDurationMinutes = snapStopDurationMinutes(durationMinutes);
+  const durationLabel = formatExactDuration(durationMinutes);
+  const onQuarterHour = durationMinutes % DURATION_STEP_MINUTES === 0;
+  const decreasedDuration = adjustStopDurationMinutes(durationMinutes, -1);
+  const increasedDuration = adjustStopDurationMinutes(durationMinutes, 1);
   const kindLabel = KIND_LABEL[kind];
   const nextTravelMode = travelToNext?.mode ?? travelMode ?? 'car';
   const nextTravelMeta = travelMeta(nextTravelMode);
   const travelDuration = travelToNext?.durationLabel ?? (
     typeof travelToNext?.durationMinutes === 'number'
-      ? formatItineraryDuration(travelToNext.durationMinutes)
+      ? formatCalculatedDuration(travelToNext.durationMinutes)
       : undefined
   );
   const travelLabel = travelToNext?.label ?? nextTravelMeta.label.toLowerCase();
@@ -288,10 +292,6 @@ export function ItineraryStopRow({
     setDurationEditorOpen(true);
   };
 
-  const changeDuration = (direction: -1 | 1) => {
-    onDurationChange(adjustStopDurationMinutes(safeDurationMinutes, direction));
-  };
-
   const handleReorderAccessibilityAction = (event: AccessibilityActionEvent) => {
     if (event.nativeEvent.actionName === 'decrement') runPress(onMoveUp);
     if (event.nativeEvent.actionName === 'increment') runPress(onMoveDown);
@@ -308,14 +308,14 @@ export function ItineraryStopRow({
         accessibilityHint={readOnly ? undefined : 'Opens the inline duration editor'}
         disabled={readOnly}
         accessibilityState={{ disabled: readOnly }}
-        accessibilityLabel={`Time here ${formatItineraryDuration(safeDurationMinutes)}`}
+        accessibilityLabel={`Time here ${durationLabel}`}
         accessibilityRole="button"
         onPress={handleDurationPress}
         style={styles.durationButton}
         testID={testID ? `${testID}-duration` : undefined}
       >
         <Text numberOfLines={1} style={[styles.durationLabel, { color: tone.accent }]}>
-          {formatItineraryDuration(safeDurationMinutes)}
+          {durationLabel}
         </Text>
       </TouchableOpacity>
     </View>
@@ -442,7 +442,7 @@ export function ItineraryStopRow({
               {!readOnly ? <View style={styles.timeSection}>
                 <TouchableOpacity
                   activeOpacity={0.74}
-                  accessibilityLabel={`Time here, ${formatItineraryDuration(safeDurationMinutes)}`}
+                  accessibilityLabel={`Time here, ${durationLabel}`}
                   accessibilityRole="button"
                   accessibilityState={{ expanded: durationEditorOpen }}
                   onPress={() => setDurationEditorOpen(!durationEditorOpen)}
@@ -451,7 +451,7 @@ export function ItineraryStopRow({
                   <Text style={styles.timeHeaderLabel}>Time here</Text>
                   <View style={styles.timeHeaderValue}>
                     <Text style={[styles.timeHeaderDuration, { color: tone.accent }]}>
-                      {formatItineraryDuration(safeDurationMinutes)}
+                      {durationLabel}
                     </Text>
                     <Ionicons
                       color={colors.textTertiary}
@@ -465,14 +465,15 @@ export function ItineraryStopRow({
                   <View style={styles.durationEditor}>
                     <TouchableOpacity
                       activeOpacity={0.72}
-                      accessibilityLabel="Decrease time here by 15 minutes"
+                      accessibilityLabel={onQuarterHour || durationMinutes <= MIN_STOP_DURATION_MINUTES
+                        ? 'Decrease time here by 15 minutes' : `Decrease time here to ${formatExactDuration(decreasedDuration)}`}
                       accessibilityRole="button"
-                      accessibilityState={{ disabled: safeDurationMinutes <= MIN_STOP_DURATION_MINUTES }}
-                      disabled={safeDurationMinutes <= MIN_STOP_DURATION_MINUTES}
-                      onPress={() => changeDuration(-1)}
+                      accessibilityState={{ disabled: durationMinutes <= MIN_STOP_DURATION_MINUTES }}
+                      disabled={durationMinutes <= MIN_STOP_DURATION_MINUTES}
+                      onPress={() => onDurationChange(decreasedDuration)}
                       style={[
                         styles.stepperButton,
-                        safeDurationMinutes <= MIN_STOP_DURATION_MINUTES && styles.controlDisabled,
+                        durationMinutes <= MIN_STOP_DURATION_MINUTES && styles.controlDisabled,
                       ]}
                       testID={testID ? `${testID}-duration-decrease` : undefined}
                     >
@@ -481,16 +482,16 @@ export function ItineraryStopRow({
 
                     <View accessibilityLiveRegion="polite" style={styles.durationEditorValue}>
                       <Text style={styles.durationEditorText}>
-                        {formatItineraryDuration(safeDurationMinutes)}
+                        {durationLabel}
                       </Text>
-                      <Text style={styles.durationEditorHint}>Adjust in 15 min</Text>
+                      <Text style={styles.durationEditorHint}>Choose a 15-minute increment</Text>
                     </View>
 
                     <TouchableOpacity
                       activeOpacity={0.72}
-                      accessibilityLabel="Increase time here by 15 minutes"
+                      accessibilityLabel={onQuarterHour ? 'Increase time here by 15 minutes' : `Increase time here to ${formatExactDuration(increasedDuration)}`}
                       accessibilityRole="button"
-                      onPress={() => changeDuration(1)}
+                      onPress={() => onDurationChange(increasedDuration)}
                       style={styles.stepperButton}
                       testID={testID ? `${testID}-duration-increase` : undefined}
                     >

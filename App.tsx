@@ -70,6 +70,8 @@ import { SearchAreaPicker } from './src/ui/SearchAreaPicker';
 import {
   calculateItineraryTimeline,
   departureForArrival,
+  formatCalculatedDuration,
+  formatExactDuration,
   formatItineraryClock,
   itineraryClock as parseClockMinutes,
   scheduleFromFirstArrival,
@@ -78,8 +80,10 @@ import {
   pairingDistancePenalty,
   inferItineraryStopKind,
   isPersonalPlanSaved,
+  isValidStopDuration,
   savedOutingKey,
   snapStopDurationMinutes,
+  travelBetweenRecordedStops,
   type ItineraryStopKind,
 } from './src/domain/itinerary';
 import { controls, elevations, iconSizes, layout, radii, spacing, typography, type NomNomGoTheme } from './src/ui/theme';
@@ -393,6 +397,7 @@ type BetaPlanRecord = {
   rsvps: Record<string, RsvpStatus>;
   status: 'planning' | 'finalized';
   savedPlanId?: string;
+  lockedArrivalTimes?: ConfirmedPlan['lockedArrivalTimes'];
   createdAt: number;
   updatedAt: number;
 };
@@ -2021,18 +2026,10 @@ function favoriteMatchesSearchLocation(entry: { card: PlaceCard; location?: LatL
   return Number.isFinite(cardDistance) && cardDistance <= EXPANDED_FOOD_RADIUS_METERS;
 }
 
-function formatStopTime(time?: StopTime) {
-  if (!time) return undefined;
-  if (time.hours <= 0) return `${time.minutes} min`;
-  if (time.minutes <= 0) return `${time.hours} hr`;
-  return `${time.hours} hr ${time.minutes} min`;
-}
-
 function stopTimeFromMinutes(totalMinutes: number): StopTime {
-  const bounded = Math.max(0, Math.min(12 * 60, Math.round(totalMinutes)));
   return {
-    hours: Math.floor(bounded / 60),
-    minutes: bounded % 60,
+    hours: Math.floor(totalMinutes / 60),
+    minutes: totalMinutes % 60,
   };
 }
 
@@ -2163,6 +2160,12 @@ function defaultStopDurationMinutes(stop: ItineraryStop) {
     eventStartMs: typeof item === 'string' ? undefined : item.eventStartMs,
     eventEndMs: typeof item === 'string' ? undefined : item.eventEndMs,
   });
+}
+
+function storedStopDuration(stop: ItineraryStop, legacyTime?: StopTime) {
+  if (isValidStopDuration(stop.durationMinutes)) return stop.durationMinutes;
+  const legacyMinutes = legacyTime && clockMinutes(legacyTime);
+  return isValidStopDuration(legacyMinutes) ? legacyMinutes : undefined;
 }
 
 function itineraryKindForStop(stop: ItineraryStop): ItineraryStopKind {
@@ -2602,7 +2605,7 @@ function betaPlanFinalLabel(plan: BetaPlanRecord) {
 
 function publicBetaPlanSnapshot(plan: BetaPlanRecord): BetaPlanRecord {
   return {
-    ...plan, starter: undefined,
+    ...plan, starter: undefined, lockedArrivalTimes: undefined,
     suggestions: plan.suggestions.slice(0, 30),
     stops: plan.stops.slice(0, 8),
   };
@@ -2626,6 +2629,7 @@ function decodeBetaPlanSnapshot(rawValue?: string | null) {
       if (parsed?.id && parsed?.title) {
         return {
           ...parsed,
+          lockedArrivalTimes: undefined,
           participants: parsed.participants || [],
           suggestions: parsed.suggestions || [],
           finalizedSuggestionIds: parsed.finalizedSuggestionIds || [],
@@ -2671,7 +2675,23 @@ function betaPlanShareMessage(plan: BetaPlanRecord) {
   return betaPlanFinalLabel(plan) || plan.title || 'Plan';
 }
 
-function confirmedPlanFromBetaRecord(record: BetaPlanRecord): ConfirmedPlan {
+function savedArrivalClockTime(saved: SavedPlan, stop: ItineraryStop) {
+  const savedArrival = saved.arrivalTimes?.[stop.key];
+  if (!savedArrival) return undefined;
+  return saved.timeSchema === 'clock-arrivals-v1'
+    ? savedArrival
+    : clockTimeFromRelativeStopTime(savedArrival, saved.createdAt);
+}
+
+function confirmedPlanFromBetaRecord(record: BetaPlanRecord, saved?: SavedPlan): ConfirmedPlan {
+  const stops = record.stops || [];
+  // Older active drafts did not carry the clock map. Only the exact linked
+  // saved copy, with the same ordered stops, can supply those appointments.
+  const snapshot = saved?.id && saved.id === record.savedPlanId && saved.owner === record.owner &&
+    saved.source === 'saved' && saved.stops.length === stops.length && saved.stops.every((stop, i) =>
+      stop.slot === stops[i].slot && cardToId(stop.item) === cardToId(stops[i].item)) ? saved : undefined;
+  const lockedArrivalTimes = record.lockedArrivalTimes ?? (snapshot && Object.fromEntries(
+    stops.map((stop, index) => [stop.key, savedArrivalClockTime(snapshot, snapshot.stops[index])])));
   return {
     title: record.title,
     starter: record.starter,
@@ -2679,7 +2699,11 @@ function confirmedPlanFromBetaRecord(record: BetaPlanRecord): ConfirmedPlan {
     owner: record.owner,
     invitees: record.participants.filter((name) => name !== record.owner),
     intent: record.intent,
-    stops: record.stops || [],
+    stops: snapshot ? stops.map((stop, index) => {
+      const savedStop = snapshot.stops[index];
+      return { ...stop, durationMinutes: storedStopDuration(stop) ?? storedStopDuration(savedStop, snapshot.planTimes?.[savedStop.key]) };
+    }) : stops,
+    lockedArrivalTimes,
     status: record.status === 'finalized' ? 'locked' : 'draft',
     savedPlanId: record.savedPlanId,
     dateWindow: record.dateWindow,
@@ -3373,13 +3397,6 @@ function NomNomGoApp() {
     if (saved.source === 'shared') return saved.sharedTo === currentTesterName;
     return (saved.owner || saved.sharedBy || 'BDM') === currentTesterName;
   });
-  const savedArrivalClockTime = (saved: SavedPlan, stop: ItineraryStop) => {
-    const savedArrival = saved.arrivalTimes?.[stop.key];
-    if (!savedArrival) return undefined;
-    return saved.timeSchema === 'clock-arrivals-v1'
-      ? savedArrival
-      : clockTimeFromRelativeStopTime(savedArrival, saved.createdAt);
-  };
   const savedPlanStopsLabel = (saved: SavedPlan) => {
     const stops = saved.stops.map((stop) => {
       const name = cardToName(stop.item);
@@ -3392,12 +3409,8 @@ function NomNomGoApp() {
     return stops.join(' - ') || 'No stops';
   };
 
-  const durationForStop = (stop: ItineraryStop) => {
-    const storedMinutes = typeof stop.durationMinutes === 'number' && stop.durationMinutes > 0
-      ? stop.durationMinutes
-      : (planTimes[stop.key]?.hours || 0) * 60 + (planTimes[stop.key]?.minutes || 0);
-    return snapStopDurationMinutes(storedMinutes || defaultStopDurationMinutes(stop));
-  };
+  const durationForStop = (stop: ItineraryStop) =>
+    storedStopDuration(stop, planTimes[stop.key]) ?? defaultStopDurationMinutes(stop);
 
   const effectiveTravelModeForStop = (stop: ItineraryStop, index: number): StopTravelMode => {
     return effectivePlanStopTravelMode(plan.stops, index);
@@ -3410,6 +3423,7 @@ function NomNomGoApp() {
     return plan.stops.map((stop, index) => {
       const travelMode = effectiveTravelModeForStop(stop, index);
       const walkableAfterTesla = travelMode === 'walk' && isWalkableAfterTeslaStop(plan.stops[index - 1], stop);
+      let overlapsPreviousArrival = walkableAfterTesla;
       let travelMinutes = estimateTravelMinutes(from, stop.item, travelMode);
       const originalIndex = sharedEditor?.stops.findIndex((item) => item.id === stop.key) ?? -1;
       const original = sharedEditor?.stops[originalIndex];
@@ -3420,7 +3434,17 @@ function NomNomGoApp() {
         const before = previous?.arrivalTime ? parseClockMinutes(previous.arrivalTime) :
           (sharedEditor?.timeWindow ? parsePlanningTimeWindow(sharedEditor.timeWindow)?.start ?? parseClockMinutes(sharedEditor.timeWindow) : undefined);
         if (arrival !== undefined && before !== undefined) {
-          travelMinutes = Math.max(0, (arrival - before + 1440) % 1440 - (previous?.durationMinutes || 0));
+          travelMinutes = travelBetweenRecordedStops(before, arrival, previous?.durationMinutes || 0);
+          if (previous && arrival === before && (previous.durationMinutes ?? 0) < 1440) overlapsPreviousArrival = true;
+        }
+      } else if (!sharedEditor && index > 0) {
+        const previousStop = plan.stops[index - 1];
+        const before = plan.lockedArrivalTimes?.[previousStop.key];
+        const arrival = plan.lockedArrivalTimes?.[stop.key];
+        if (before && arrival) {
+          const duration = durationForStop(previousStop);
+          travelMinutes = travelBetweenRecordedStops(clockMinutes(before), clockMinutes(arrival), duration);
+          if (clockMinutes(before) === clockMinutes(arrival) && duration < 1440) overlapsPreviousArrival = true;
         }
       }
       const currentCoords = stopCoords(stop.item);
@@ -3428,7 +3452,7 @@ function NomNomGoApp() {
       previousCoords = currentCoords;
       return {
         durationMinutes: durationForStop(stop),
-        overlapsPreviousArrival: walkableAfterTesla,
+        overlapsPreviousArrival,
         travelMinutes,
       };
     });
@@ -3440,8 +3464,8 @@ function NomNomGoApp() {
     itineraryTimeline.stops[targetIndex]?.arrivalMinutes ?? 0;
 
   const stepDetail = (stop: ItineraryStop, index: number) => {
-    const arrival = formatClockAfterMinutes(itineraryArrivalMinutes(index), activePlanTimelineBaseMs);
-    const stay = formatStopTime(stopTimeFromMinutes(durationForStop(stop)));
+    const arrival = formatClockTime(displayedArrivalTimeForStop(stop, index));
+    const stay = formatExactDuration(durationForStop(stop));
     return `Est. ${arrival} - ${stay} stop`;
   };
   const travelMetaForStop = (stop: ItineraryStop, index: number) => {
@@ -3451,7 +3475,7 @@ function NomNomGoApp() {
       mode,
       icon: travelModeIconName(mode),
       label: travelModeLabel(mode),
-      duration: formatStopTime(stopTimeFromMinutes(minutes)) || '0 min',
+      duration: formatCalculatedDuration(minutes),
     };
   };
   const searchRouteBiasForAnchorIndex = (anchorIndex: number): SearchRouteBias | undefined => {
@@ -3473,7 +3497,7 @@ function NomNomGoApp() {
     const savedArrival = sharedEditor && !sharedTimingChanged ? sharedEditor.stops[index]?.arrivalTime : undefined;
     const savedMinutes = savedArrival ? parseClockMinutes(savedArrival) : undefined;
     if (savedMinutes !== undefined) return clockTimeFromMinutes(savedMinutes);
-    if (plan.status === 'locked' || sharedEditor?.status === 'canceled') {
+    if (!sharedEditor || plan.status === 'locked' || sharedEditor.status === 'canceled') {
       const locked = plan.lockedArrivalTimes?.[stop.key];
       if (locked) return locked;
     }
@@ -3501,7 +3525,7 @@ function NomNomGoApp() {
   const finalStop = plan.stops[plan.stops.length - 1];
   const planTotalMinutes = finalStop ? itineraryTimeline.totalMinutes : 0;
   const planTotalTimeLabel = finalStop
-    ? formatStopTime(stopTimeFromMinutes(planTotalMinutes)) || 'Under 1 min'
+    ? formatCalculatedDuration(planTotalMinutes)
     : 'Not set';
   const sharedPlanningWindow = sharedEditor && sharedPlanningWindowForSave(sharedEditor, {
     dateStart: activePlanDateRange.start, dateEnd: activePlanDateRange.end, timeWindow: plan.timeWindow,
@@ -4333,7 +4357,8 @@ function NomNomGoApp() {
           setActiveBetaPlanId(parsedActiveBetaPlanId);
           const activeRecord = parsedBetaPlans.find((record) => record.id === parsedActiveBetaPlanId);
           if (activeRecord) {
-            setPlan(confirmedPlanFromBetaRecord(activeRecord));
+            setPlan(confirmedPlanFromBetaRecord(activeRecord,
+              savedPlansRef.current.find(saved => saved.id === activeRecord.savedPlanId)));
             setSelectedDateWindow(activeRecord.dateWindow);
             selectedDateWindowRef.current = activeRecord.dateWindow;
             setCustomDateRange(activeRecord.customDateRange || null);
@@ -6518,11 +6543,20 @@ function NomNomGoApp() {
 
   const updateStopDuration = (key: string, durationMinutes: number) => {
     if (isPlanLocked) return;
-    const nextDuration = Math.max(15, Math.round(durationMinutes / 15) * 15);
+    const nextDuration = snapStopDurationMinutes(durationMinutes);
+    let updatedArrivals: ConfirmedPlan['lockedArrivalTimes'];
+    if (!sharedEditor && plan.lockedArrivalTimes && plan.stops.length) {
+      const start = clockMinutes(displayedArrivalTimeForStop(plan.stops[0], 0));
+      const timeline = calculateItineraryTimeline(itineraryTimelineInputs.map((input, index) =>
+        plan.stops[index].key === key ? { ...input, durationMinutes: nextDuration } : input));
+      updatedArrivals = Object.fromEntries(plan.stops.map((stop, index) => [
+        stop.key, clockTimeFromMinutes(start + timeline.stops[index].arrivalMinutes),
+      ]));
+    }
     setPlan((prev) => ({
       ...prev,
       stops: prev.stops.map((stop) => stop.key === key ? { ...stop, durationMinutes: nextDuration } : stop),
-      lockedArrivalTimes: undefined,
+      lockedArrivalTimes: updatedArrivals,
       savedPlanId: undefined,
     }));
     setPlanTimes((prev) => ({ ...prev, [key]: stopTimeFromMinutes(nextDuration) }));
@@ -6866,9 +6900,7 @@ function NomNomGoApp() {
       slot: stop.slot,
       itemId: cardToId(stop.item),
       visualType: stop.visualType,
-      durationMinutes: stop.durationMinutes ?? (saved.planTimes?.[stop.key]
-        ? clockMinutes(saved.planTimes[stop.key]!)
-        : defaultStopDurationMinutes(stop)),
+      durationMinutes: storedStopDuration(stop, saved.planTimes?.[stop.key]) ?? defaultStopDurationMinutes(stop),
       travelMode: stop.travelMode,
       selectedFeatures: stop.selectedFeatures || [],
     })),
@@ -6920,7 +6952,10 @@ function NomNomGoApp() {
       planDateEnd: context.planDateEnd,
       timeWindow: context.timeWindow,
       intent: plan.intent || base?.intent || 'both',
-      stops: plan.stops.map((stop) => cloneStopForSavedPlan(stop)),
+      stops: plan.stops.map((stop) => ({
+        ...cloneStopForSavedPlan(stop), durationMinutes: storedStopDuration(stop, planTimes[stop.key]),
+      })),
+      lockedArrivalTimes: plan.lockedArrivalTimes,
       suggestions: base?.suggestions || plan.participantSuggestions || [],
       finalizedSuggestionIds: base?.finalizedSuggestionIds || plan.finalizedSuggestionIds || [],
       rsvps: base?.rsvps || plan.rsvps || { [currentTesterName]: 'going' },
@@ -7145,7 +7180,7 @@ function NomNomGoApp() {
     await saveBetaPlans((current) => [{
       ...nextRecord,
       status: 'finalized',
-      stops: plan.stops.map((stop) => cloneStopForSavedPlan(stop)),
+      lockedArrivalTimes,
       updatedAt: Date.now(),
     }, ...current.filter((record) => record.id !== nextRecord.id)]);
     if (activeBetaPlanId !== nextRecord.id) await saveActiveBetaPlan(nextRecord.id);
@@ -7173,7 +7208,7 @@ function NomNomGoApp() {
       finally { sharedStatusChangingRef.current = false; setSharedStatusChanging(false); }
       return;
     }
-    setPlan((prev) => ({ ...prev, status: 'draft', lockedArrivalTimes: undefined, savedPlanId: undefined }));
+    setPlan((prev) => ({ ...prev, status: 'draft', savedPlanId: undefined }));
     if (activeBetaPlanId) {
       void patchBetaPlan(activeBetaPlanId, (record) => ({ ...record, status: 'planning' }));
     }
@@ -7408,7 +7443,10 @@ function NomNomGoApp() {
   const loadSavedPlan = (saved: SavedPlan) => {
     cancelSearch();
     const loadSuffix = `-load-${Date.now()}`;
-    const loadedStops = saved.stops.map((stop) => cloneStopForSavedPlan(stop, loadSuffix));
+    const loadedStops = saved.stops.map((stop) => ({
+      ...cloneStopForSavedPlan(stop, loadSuffix),
+      durationMinutes: storedStopDuration(stop, saved.planTimes?.[stop.key]),
+    }));
     const loadedPlanTimes: Record<string, StopTime | undefined> = {};
     const loadedArrivalOverrides: Record<string, StopTime | undefined> = {};
     const loadedLockedArrivalTimes: Record<string, StopTime | undefined> = {};
@@ -7416,12 +7454,8 @@ function NomNomGoApp() {
       const loadedKey = loadedStops[index].key;
       if (saved.planTimes?.[stop.key]) loadedPlanTimes[loadedKey] = saved.planTimes[stop.key];
       if (saved.arrivalOverrides?.[stop.key]) loadedArrivalOverrides[loadedKey] = saved.arrivalOverrides[stop.key];
-      const savedArrival = saved.arrivalTimes?.[stop.key];
-      if (savedArrival) {
-        loadedLockedArrivalTimes[loadedKey] = saved.timeSchema === 'clock-arrivals-v1'
-          ? savedArrival
-          : clockTimeFromRelativeStopTime(savedArrival, saved.createdAt);
-      }
+      const savedArrival = savedArrivalClockTime(saved, stop);
+      if (savedArrival) loadedLockedArrivalTimes[loadedKey] = savedArrival;
     });
     const loadedDateRange = dateRangeForSavedPlan(saved);
     const firstLoadedArrival = loadedStops[0] ? loadedLockedArrivalTimes[loadedStops[0].key] : undefined;
@@ -7491,7 +7525,7 @@ function NomNomGoApp() {
       vehicleProfile: vehicleProfileForPlan(loadedRoadTripMode, saved.vehicleProfile, loadedStops, saved.searchLocationLabel),
       chargingStops: loadedChargingStops,
       nearbyPlacesDuringCharging: saved.nearbyPlacesDuringCharging || [],
-      lockedArrivalTimes: saved.status === 'locked' ? loadedLockedArrivalTimes : undefined,
+      lockedArrivalTimes: loadedLockedArrivalTimes,
     });
     setPlanTimes(loadedPlanTimes);
     setArrivalTimes(loadedArrivalOverrides);
@@ -7709,6 +7743,7 @@ function NomNomGoApp() {
         ...prev,
         ...currentPlanContext(nextStops),
         stops: nextStops,
+        lockedArrivalTimes: undefined,
         savedPlanId: undefined,
       };
     });
@@ -9387,10 +9422,10 @@ function NomNomGoApp() {
                     const arrivalDate = new Date(activePlanTimelineBaseMs + itineraryArrivalMinutes(index) * 60_000);
                     const arrivalTime = displayedArrivalTimeForStop(stop, index);
                     arrivalDate.setHours(arrivalTime.hours, arrivalTime.minutes, 0, 0);
-                    const endDate = new Date(arrivalDate.getTime() + durationForStop(stop) * 60_000);
+                    const endTime = clockTimeFromMinutes(clockMinutes(arrivalTime) + durationForStop(stop));
                     const stopHours = typeof stop.item !== 'string' && stop.item.kind !== 'event'
                       ? plannedHoursDisplay({ ...stop.item, ...placeHoursById[placeDetailsLookupId(stop.item)] },
-                        formatDateInput(arrivalDate), `${formatClockTime(arrivalTime)} - ${formatClockTime(clockTimeFromDate(endDate))}`)
+                        formatDateInput(arrivalDate), `${formatClockTime(arrivalTime)} - ${formatClockTime(endTime)}`)
                       : undefined;
                     return (
                       <View

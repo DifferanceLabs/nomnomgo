@@ -16,6 +16,9 @@ const {
   itineraryTimeEstimate,
   defaultItineraryStopDurationMinutes,
   formatItineraryDuration,
+  formatExactDuration,
+  formatCalculatedDuration,
+  travelBetweenRecordedStops,
   inferItineraryStopKind,
   snapStopDurationMinutes,
 } = require('../.route-import-test-build/src/domain/itinerary.js');
@@ -138,6 +141,12 @@ test('snaps durations to 15-minute increments and enforces the minimum', () => {
   assert.equal(adjustStopDurationMinutes(75, 1), 90);
   assert.equal(adjustStopDurationMinutes(75, -1), 60);
   assert.equal(adjustStopDurationMinutes(15, -1), 15);
+  assert.equal(adjustStopDurationMinutes(40, 1), 45);
+  assert.equal(adjustStopDurationMinutes(40, -1), 30);
+  assert.equal(adjustStopDurationMinutes(40.5, 1), 45);
+  assert.equal(adjustStopDurationMinutes(7, 1), 15);
+  assert.equal(adjustStopDurationMinutes(7, -1), 7);
+  assert.equal(adjustStopDurationMinutes(10110, 1), 10125);
 });
 
 test('formats minute, hour, and mixed durations compactly', () => {
@@ -174,6 +183,29 @@ test('recalculates downstream arrivals and finish after duration or order change
   ]);
   assert.deepEqual(reordered.stops.map((stop) => stop.arrivalMinutes), [0, 42, 137]);
   assert.equal(reordered.totalMinutes, 197);
+});
+
+test('stored visits retain their minutes and their transfer through the next recorded arrival', () => {
+  for (const stay of [0.5, 7, 40, 40.5, 1480, 10080]) {
+    const transfer = travelBetweenRecordedStops(720, 780, stay);
+    assert.equal(transfer, 60 - stay % 1440);
+    const timeline = calculateItineraryTimeline([
+      { travelMinutes: 10, durationMinutes: stay },
+      { travelMinutes: transfer, durationMinutes: 7 },
+    ]);
+    assert.equal(timeline.stops[0].durationMinutes, stay);
+    assert.equal(timeline.stops[1].arrivalMinutes, stay + transfer);
+    assert.equal(timeline.totalMinutes, stay + transfer + 7);
+    assert.equal(formatItineraryClock(720 + timeline.totalMinutes), '1:07 PM');
+  }
+  assert.equal(travelBetweenRecordedStops(720, 750, 40), 0);
+  assert.equal(travelBetweenRecordedStops(720, 720, 40), 0);
+  assert.equal(formatExactDuration(40.125), '40.125 min');
+  assert.equal(formatExactDuration(1480), '24 hr 40 min');
+  assert.equal(formatCalculatedDuration(60 - 59.9), '0.1 min');
+  assert.equal(formatCalculatedDuration(0.0000001), '1e-7 min');
+  const invalid = calculateItineraryTimeline([{ durationMinutes: NaN, travelMinutes: Infinity }]);
+  assert.equal(invalid.totalMinutes, MIN_STOP_DURATION_MINUTES);
 });
 
 test('supports overlapping charging-stop activities and many compact stops', () => {

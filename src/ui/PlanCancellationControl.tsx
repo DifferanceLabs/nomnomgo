@@ -37,9 +37,10 @@ export function PlanCancellationControl({ outing, revision, disabled, onConfirm 
     }
   };
 
-  if (!review) return <View testID="outing-cancellation" style={styles.panel}>
-    <OutingActionSummary outing={outing} />
-    <ActionButton label="Cancel outing" size="compact" disabled={disabled} onPress={() => setReview({ revision })} />
+  if (!review) return <View testID="outing-cancellation" style={styles.idle}>
+    <Text style={styles.context}>{outing.title} · {outing.dateLabel}</Text>
+    <ActionButton label="Cancel outing" accessibilityLabel={`Cancel outing, ${outing.title}, ${outing.dateLabel}`}
+      size="compact" tone="ghost" disabled={disabled} onPress={() => setReview({ revision })} />
   </View>;
 
   return <View testID="outing-cancellation" style={styles.panel}>
@@ -60,6 +61,8 @@ export function PlanCancellationControl({ outing, revision, disabled, onConfirm 
 }
 
 const createStyles = ({ colors }: NomNomGoTheme) => StyleSheet.create({
+  idle: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, rowGap: 4 },
+  context: { flexShrink: 1, maxWidth: '100%', color: colors.textSecondary, fontSize: 14, lineHeight: 20 },
   panel: { gap: 10, padding: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceRaised, borderRadius: 12 },
   copy: { color: colors.textSecondary, fontSize: 15, lineHeight: 21 },
   input: { color: colors.textPrimary, backgroundColor: colors.surface, borderColor: colors.borderStrong, borderWidth: 1, borderRadius: 10, padding: 12, minHeight: 48 },
