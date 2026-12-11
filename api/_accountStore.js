@@ -40,7 +40,7 @@ async function accountRpc(args) {
   // scopes BOTH the outer membership and returned plan IDs to the verified actor.
   // Never fetch the member table globally with the service credential.
   const query = new URLSearchParams({
-    select: 'plan_id,plan:nng_shared_plans!inner(revision,status,cancellation_reason,details,participants:nng_shared_members(account_id,email,rsvp,joined_at))',
+    select: 'plan_id,plan:nng_shared_plans!inner(revision,locked_version,status,cancellation_reason,details,participants:nng_shared_members(account_id,email,rsvp,joined_at,seen_version))',
     email: `eq.${args.p_email}`,
     plan_id: `in.(${result.plans.map((plan) => plan.id).join(',')})`,
   });
@@ -53,16 +53,18 @@ async function accountRpc(args) {
   const byId = new Map(memberships.map((row) => [row.plan_id, row.plan]));
   result.plans = result.plans.filter((plan) => byId.has(plan.id)).map((plan) => {
     const latest = byId.get(plan.id);
+    const isOrganizer = latest.participants.some((member) => member.email === args.p_email && member.account_id === plan.ownerId);
     const participants = latest.participants.map((member) => ({
       userId: member.account_id || `pending:${member.email}`, displayName: member.email,
       role: member.account_id === plan.ownerId ? 'owner' : 'participant',
       rsvp: member.rsvp, joined: !!member.joined_at,
+      ...(isOrganizer || member.email === args.p_email ? { seenVersion: member.seen_version } : {}),
     }));
     const details = latest.details || {};
     return { ...plan, title: details.title ?? plan.title, locationLabel: details.locationLabel ?? plan.locationLabel,
       dateStart: details.dateStart ?? plan.dateStart, dateEnd: details.dateEnd || details.dateStart || plan.dateStart,
       timeWindow: details.timeWindow, itineraryTiming: itineraryTiming(details.stops), status: latest.status ?? plan.status,
-      cancellationReason: latest.cancellation_reason ?? plan.cancellationReason ?? null,
+      cancellationReason: latest.cancellation_reason ?? plan.cancellationReason ?? null, lockedVersion: latest.locked_version,
       homeUpdateKey: homePlanUpdateKey(details, latest.status ?? plan.status), revision: latest.revision, participants,
       rsvp: participants.find((member) => member.displayName === args.p_email)?.rsvp };
   });

@@ -1,6 +1,6 @@
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const OWNER_ACTIONS = new Set(['plan.update', 'plan.lock', 'plan.reopen', 'plan.cancel', 'plan.pick', 'plan.removeStop', 'plan.moveStop', 'plan.removeMember']);
-const ACTIONS = new Set(['plan.list', 'plan.get', 'plan.create', 'plan.invite', 'plan.rsvp', 'plan.suggest', 'plan.vote', 'plan.metrics', ...OWNER_ACTIONS]);
+const ACTIONS = new Set(['plan.list', 'plan.get', 'plan.create', 'plan.invite', 'plan.rsvp', 'plan.acknowledge', 'plan.suggest', 'plan.vote', 'plan.metrics', ...OWNER_ACTIONS]);
 function need(condition, message = 'Invalid plan request.') { if (!condition) throw new Error(message); }
 function text(value, max, optional = false) {
   if (optional && (value === undefined || value === '')) return '';
@@ -77,6 +77,10 @@ function sharedData(action, body) {
   }
   if (['plan.invite', 'plan.removeMember'].includes(action)) data.email = email(body.email);
   if (action === 'plan.rsvp') { need(['going', 'maybe', 'cant_make_it'].includes(body.rsvp)); data.rsvp = body.rsvp; }
+  if (action === 'plan.acknowledge') {
+    need(Number.isSafeInteger(body.lockedVersion) && body.lockedVersion > 0 && body.lockedVersion <= 2147483647, 'Choose a locked itinerary version.');
+    data.lockedVersion = body.lockedVersion;
+  }
   if (['plan.suggest', 'plan.vote', 'plan.pick'].includes(action)) { need(UUID.test(body.suggestionId)); data.suggestionId = body.suggestionId; }
   if (action === 'plan.suggest') { need(['food', 'activity'].includes(body.slot)); data.slot = body.slot; data.place = place(body.place); }
   if (action === 'plan.vote') { need(typeof body.voted === 'boolean'); data.voted = body.voted; }

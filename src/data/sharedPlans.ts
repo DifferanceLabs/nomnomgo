@@ -2,7 +2,12 @@ import { accountRequest } from './accountStorage';
 import type { Plan, PlanParticipant, PlanStop } from '../domain/plan';
 import { inferItineraryStopKind, itineraryTimeEstimate, scheduleFromFirstArrival, type StopTiming } from '../domain/itinerary';
 
-export type SharedPlan = Omit<Plan, 'participants'> & { revision: number; outingCompleted?: boolean; participants: (PlanParticipant & { joined: boolean })[] };
+export type SharedPlan = Omit<Plan, 'participants'> & {
+  revision: number;
+  lockedVersion?: number;
+  outingCompleted?: boolean;
+  participants: (PlanParticipant & { joined: boolean; seenVersion?: number | null })[];
+};
 export type SharedPlanDraft = Pick<Plan, 'title' | 'intent' | 'locationLabel' | 'dateStart' | 'dateEnd' | 'timeWindow' | 'stops'>;
 export type SharedPlanSummary = Pick<SharedPlan, 'id' | 'title' | 'status' | 'cancellationReason' | 'dateStart' | 'locationLabel' | 'ownerId'> & { dateEnd?: string; timeWindow?: string; itineraryTiming?: StopTiming[]; rsvp?: string; revision?: number; homeUpdateKey?: string; participants?: SharedPlan['participants'] };
 
@@ -77,6 +82,11 @@ export function sharedPlanDraftError(draft: SharedPlanDraft): string {
 }
 
 export const sharedRsvpLabel = (value?: string) => ({ going: 'Going', maybe: 'Maybe', cant_make_it: 'Not going' }[value || ''] || 'Awaiting reply');
+export function itineraryAcknowledgmentLabel(lockedVersion: number, seenVersion?: number | null) {
+  if (seenVersion === lockedVersion) return `Seen version ${lockedVersion}`;
+  if (seenVersion) return `Seen version ${seenVersion} · Awaiting version ${lockedVersion}`;
+  return 'Awaiting acknowledgment';
+}
 export function sharedRsvpSummary(participants?: { rsvp?: string | null }[]) {
   if (!participants) return 'Open plan to see participant responses';
   const count = (value: string) => participants.filter((member) => member.rsvp === value).length;

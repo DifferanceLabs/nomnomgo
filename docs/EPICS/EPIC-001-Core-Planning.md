@@ -22,7 +22,7 @@ A user can create a planning session, invite others, collect ideas, vote, and lo
 | CP-004 | As a user, I want to define where we are meeting so travel is reasonable. | Now | A plan can store a search area, location label, and radius or travel constraint. |
 | CP-005 | As a participant, I want to suggest places so ideas come from everyone. | Now | Participants can add venue candidates with provider metadata or manual details. |
 | CP-006 | As a participant, I want to vote so the group can reach consensus. | Now | Participants can cast, change, and remove votes while the plan is open. |
-| CP-007 | As an organizer, I want to finalize the plan so everyone knows the outcome. | Now | The organizer can lock one final option and the plan state becomes final. |
+| CP-007 | As an organizer, I want to finalize the plan so everyone knows the outcome. | Now | The organizer can lock the itinerary and see which invitees have explicitly acknowledged the current version. |
 | CP-008 | As a participant, I want to save the event so I remember it. | Next | A locked plan can export to calendar or create a calendar handoff. |
 | CP-009 | As a participant, I want to see plan status so I know what action is needed. | Now | Plan screens show open, voting, locked, canceled, or expired states. |
 | CP-010 | As an organizer, I want to reopen or cancel a plan so changes are manageable. | Next | Plans have controlled state transitions with visible history. |

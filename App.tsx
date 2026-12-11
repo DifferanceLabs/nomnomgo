@@ -38,6 +38,7 @@ import type { StarterSelection } from './src/domain/planStarters';
 import { HomeStart } from './src/ui/HomeStart';
 import { SharedPlansScreen } from './src/ui/SharedPlansScreen';
 import { PlanWorkspaceHeader } from './src/ui/PlanWorkspaceHeader';
+import { LockedItineraryAcknowledgment } from './src/ui/LockedItineraryAcknowledgment';
 import { PlanCancellationControl } from './src/ui/PlanCancellationControl';
 import { GettingThereRow, type GettingThereSummary } from './src/ui/GettingThereRow';
 import { planLocationLabel } from './src/domain/planLocation';
@@ -8478,6 +8479,15 @@ function NomNomGoApp() {
         statusLabel={sharedEditorReadOnly && !sharedEditorCanceled ? 'Organizer edits' : sharedEditorDirty ? 'Unsaved changes' : undefined}
         onTitleChange={!isPlanLocked ? renamePlan : undefined} disabled={sharedEditorSaving || sharedStatusChanging}
         onBack={() => handleMainNavigation('plans')} onPlan={() => {}} onFriends={() => { void openCurrentSharedPlan(); }} /> : null}
+      {showPlanWorkspace && sharedEditor ? <LockedItineraryAcknowledgment
+        key={`${sharedEditor.id}:${sharedEditor.lockedVersion}`} plan={sharedEditor} viewerId={getAlphaAccount()?.id}
+        disabled={sharedEditorSaving || sharedStatusChanging} onViewPeople={() => { void openCurrentSharedPlan(); }}
+        onSaved={updated => {
+          const current = sharedEditorRef.current;
+          if (current?.id !== updated.id || newerSharedPlan(current, updated) !== updated) return;
+          sharedEditorRef.current = updated;
+          setSharedEditor(updated);
+        }} /> : null}
       {!showPlanWorkspace ? <AppHeader
         style={[styles.appBanner, styles.darkPanel, homeOpen && !planSetupOpen && styles.homeBanner]}
         onBrandPress={openHome}

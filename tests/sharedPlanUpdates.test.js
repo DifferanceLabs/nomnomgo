@@ -163,7 +163,7 @@ test('completion on the same revision refreshes eligibility for cancellation', (
   assert.equal(updates.newerSharedPlan(canceled, { ...canceled, revision: 7, status: 'locked' }), canceled);
 });
 
-test('Friends preserves history and only offers cancellation to the organizer of an eligible outing', () => {
+function sharedPlanScreenFixture() {
   const React = require('react');
   const native = require('react-native-web');
   const { renderToStaticMarkup } = require('react-dom/server');
@@ -180,6 +180,7 @@ test('Friends preserves history and only offers cancellation to the organizer of
   shared['./RsvpSummary'] = load('src/ui/RsvpSummary.tsx', shared);
   shared['./PlanWorkspaceHeader'] = load('src/ui/PlanWorkspaceHeader.tsx', shared);
   shared['./PlanCancellationControl'] = load('src/ui/PlanCancellationControl.tsx', shared);
+  shared['./LockedItineraryAcknowledgment'] = load('src/ui/LockedItineraryAcknowledgment.tsx', shared);
   let viewer = 'owner';
   shared['../data/accountStorage'] = { getAlphaAccount: () => ({ id: viewer }) };
   const { SharedPlansScreen } = load('src/ui/SharedPlansScreen.tsx', shared);
@@ -187,24 +188,59 @@ test('Friends preserves history and only offers cancellation to the organizer of
     revision: 2, stops: [], participants: [{ userId: 'owner', displayName: 'Organizer', role: 'owner', rsvp: 'going', joined: true },
       { userId: 'member', displayName: 'Guest', role: 'participant', rsvp: 'maybe', joined: true }],
     suggestions: [{ id: 'art', place: { title: 'Gallery' }, votes: [{ userId: 'member' }] }] };
-  const render = (fields) => renderToStaticMarkup(React.createElement(SharedPlansScreen, {
-    initialPlan: { ...plan, ...fields }, initialSection: 'people', onClose() {},
-  }));
+  const render = (fields, viewerId = 'owner', initialSection = 'people') => {
+    viewer = viewerId;
+    return renderToStaticMarkup(React.createElement(SharedPlansScreen, {
+      initialPlan: { ...plan, ...fields }, initialSection, onClose() {},
+    }));
+  };
+  return { render, plan };
+}
+
+test('Friends preserves history and only offers cancellation to the organizer of an eligible outing', () => {
+  const { render } = sharedPlanScreenFixture();
   for (const status of ['planning', 'locked']) {
-    viewer = 'owner';
     assert.match(render({ status }), /Cancel outing/);
     assert.doesNotMatch(render({ status, outingCompleted: true }), /Cancel outing/);
-    viewer = 'member';
-    assert.doesNotMatch(render({ status }), /Cancel outing/);
+    assert.doesNotMatch(render({ status }, 'member'), /Cancel outing/);
   }
   for (const id of ['owner', 'member']) {
-    viewer = id;
-    const page = render({ status: 'canceled', cancellationReason: 'Museum closed' });
+    const page = render({ status: 'canceled', cancellationReason: 'Museum closed' }, id);
     for (const saved of ['Canceled', 'Museum closed', 'Your previous RSVP', 'Maybe', 'Gallery', '1 vote']) assert.ok(page.includes(saved), saved);
     for (const action of ['Cancel outing', 'Confirm cancellation', 'Invite people', 'RSVP Going', 'Vote for Gallery', 'Add shared suggestion', 'Manage Guest']) {
       assert.ok(!page.includes(action), action);
     }
   }
+});
+
+test('locked itinerary acknowledgment is explicit and stays distinct from RSVP on Plan and Friends', () => {
+  const { render, plan } = sharedPlanScreenFixture();
+  const guest = { ...plan.participants[1], rsvp: 'cant_make_it', seenVersion: null };
+  const locked = { status: 'locked', lockedVersion: 2, participants: [plan.participants[0], guest] };
+  const withReceipt = version => ({ ...locked, participants: [plan.participants[0], { ...guest, seenVersion: version }] });
+  for (const section of ['plan', 'people']) {
+    const member = render(locked, 'member', section);
+    assert.match(member, /Seen this version/);
+    assert.match(member, /Locked itinerary · Version 2/);
+    const earlier = render(withReceipt(1), 'member', section);
+    assert.match(earlier, /You last acknowledged version 1/);
+    assert.match(earlier, /Seen this version/);
+    const current = render(withReceipt(2), 'member', section);
+    assert.match(current, /You’ve marked version 2 as seen/);
+    assert.doesNotMatch(current, /Seen this version/);
+    for (const obsolete of [{ status: 'planning' }, { status: 'canceled' }, { lockedVersion: undefined }]) {
+      assert.doesNotMatch(render({ ...locked, ...obsolete }, 'member', section), /Seen this version|Locked itinerary · Version/);
+    }
+  }
+  const waiting = render(locked);
+  assert.match(waiting, /Awaiting acknowledgment/);
+  assert.match(waiting, /Not going/);
+  assert.doesNotMatch(waiting, /Seen this version/);
+  assert.match(render(withReceipt(1)), /Seen version 1 · Awaiting version 2/);
+  const current = render(withReceipt(2));
+  assert.match(current, /1 of 1 acknowledged this version/);
+  assert.match(current, /Seen version 2/);
+  assert.match(current, /Not going/);
 });
 
 test('plan form rejects missing fields, impossible dates and reversed ranges before saving', () => {

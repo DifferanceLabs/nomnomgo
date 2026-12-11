@@ -4,7 +4,7 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, TouchableOp
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getAlphaAccount } from '../data/accountStorage';
-import { changeSharedPlan, changedSharedRsvps, createSharedPlan, getSharedPlan, groupPlansByDate, listSharedPlans, newerSharedPlan, planDateRangeLabel, sharedPlanSchedule, sharedPlanUrl, sharedPlanDraftError, sharedRsvpLabel, type SharedPlan, type SharedPlanDraft, type SharedPlanSummary } from '../data/sharedPlans';
+import { changeSharedPlan, changedSharedRsvps, createSharedPlan, getSharedPlan, groupPlansByDate, itineraryAcknowledgmentLabel, listSharedPlans, newerSharedPlan, planDateRangeLabel, sharedPlanSchedule, sharedPlanUrl, sharedPlanDraftError, sharedRsvpLabel, type SharedPlan, type SharedPlanDraft, type SharedPlanSummary } from '../data/sharedPlans';
 import { startForegroundRefresh } from '../data/foregroundRefresh';
 import { ActionButton as Button, BottomNavigation, RsvpControl } from './primitives';
 import { RsvpBadge, RsvpSummary } from './RsvpSummary';
@@ -17,6 +17,7 @@ import { SharedPlanCardSchedule } from './SharedPlanCardSchedule';
 import { planLocationLabel } from '../domain/planLocation';
 import { planStatusLabel } from '../domain/plan';
 import { PlanCancellationControl } from './PlanCancellationControl';
+import { LockedItineraryAcknowledgment } from './LockedItineraryAcknowledgment';
 
 const today = () => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; };
 const emptyDraft = (): SharedPlanDraft => ({ title: '', intent: 'both', locationLabel: '', dateStart: today(), dateEnd: today(), timeWindow: '', stops: [] });
@@ -185,6 +186,15 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
         locationLabel={planLocationLabel(plan.stops.map((stop) => stop.place))} stopCount={plan.stops.length} locked={locked} canceled={canceled} cancellationReason={plan.cancellationReason} participants={plan.participants}
         statusLabel={!owner && !canceled ? 'Organizer edits' : undefined} disabled={busy}
         onBack={() => navigate(() => openPlan(''))} onPlan={() => setSection('plan')} onFriends={() => setSection('people')} /> : null}
+      {plan && !editing ? <LockedItineraryAcknowledgment key={`${plan.id}:${plan.lockedVersion}`}
+        plan={plan} viewerId={account.id} disabled={busy || !!syncError || loading}
+        onViewPeople={section === 'plan' ? () => setSection('people') : undefined}
+        onSaved={updated => {
+          const current = planRef.current;
+          if (current?.id !== updated.id || newerSharedPlan(current, updated) !== updated) return;
+          planRef.current = updated;
+          setPlan(updated);
+        }} /> : null}
       {loading ? <ActivityIndicator color="#ff806f" /> : null}
       {syncError ? <><Text accessibilityRole="alert" style={styles.error}>{syncError}</Text><Button label="Retry connection" onPress={() => refreshRef.current()} disabled={busy} /></> : null}
       {notice ? <Text accessibilityRole="alert" selectable style={styles.notice}>{notice}</Text> : null}
@@ -250,6 +260,8 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
           {plan.participants.map((person) => <View key={person.displayName} style={styles.person}>
             <Text style={styles.copy}>{person.displayName}{person.role === 'owner' ? ' · Organizer' : ''}</Text>
             <RsvpBadge value={person.rsvp} pendingLabel={person.joined ? 'Awaiting reply' : 'Invited'} />
+            {owner && locked && !!plan.lockedVersion && person.role !== 'owner' ?
+              <Text style={styles.copy}>{itineraryAcknowledgmentLabel(plan.lockedVersion, person.seenVersion)}</Text> : null}
             {owner && !canceled && person.role !== 'owner' ? removingMember === person.displayName ? <>
               <Text style={styles.copy}>Remove {person.displayName} from this plan?</Text>
               <View style={styles.row}><Button label="Keep person" size="compact" onPress={() => setRemovingMember('')} disabled={busy} /><Button label="Remove from plan" tone="danger" size="compact" disabled={busy || !!syncError} onPress={async () => { if (await mutate('plan.removeMember', { email: person.displayName })) setRemovingMember(''); }} /></View>

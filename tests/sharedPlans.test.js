@@ -25,9 +25,9 @@ async function ok(email, action, data) {
   assert.equal(result.statusCode, 200, JSON.stringify({ body: result.body, errors }));
   return result.body;
 }
-before(async () => {
-  db = new PGlite();
-  await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
+const migrations = readdirSync('supabase/migrations').filter(file => file.endsWith('.sql')).sort();
+async function setupDatabase(database, files) {
+  await database.exec(`create role anon; create role authenticated; create role service_role bypassrls;
     create table public.users(email text primary key);
     create table public.apps(slug text primary key, status text not null);
     create table public.app_grants(user_email text references public.users(email), app_slug text references public.apps(slug), role text, granted_by text, unique(user_email,app_slug));
@@ -35,9 +35,13 @@ before(async () => {
     insert into public.users values ('owner@example.com'),('outsider@example.com');
     insert into public.app_grants values ('owner@example.com','nomnomgo','member',null),('outsider@example.com','nomnomgo','member',null);
     grant select, insert on public.users, public.app_grants to service_role; grant select on public.apps to service_role;`);
-  for (const file of readdirSync('supabase/migrations').filter(file => file.endsWith('.sql')).sort()) {
-    await db.exec(readFileSync(`supabase/migrations/${file}`, 'utf8'));
+  for (const file of files) {
+    await database.exec(readFileSync(`supabase/migrations/${file}`, 'utf8'));
   }
+}
+before(async () => {
+  db = new PGlite();
+  await setupDatabase(db, migrations);
   process.env.DL_APP_LAUNCH_SECRET = secret;
   process.env.SUPABASE_URL = 'https://local-test.example.invalid';
   process.env.SUPABASE_SERVICE_ROLE_KEY = 'local-test-key';
@@ -47,8 +51,8 @@ before(async () => {
       const query = new URL(url).searchParams;
       const email = query.get('email').slice(3);
       const ids = query.get('plan_id').slice(4, -1).split(',');
-      const rows = (await db.query(`select m.plan_id, jsonb_build_object('revision',p.revision,'status',p.status,'cancellation_reason',p.cancellation_reason,'details',p.details,'participants',
-        (select jsonb_agg(jsonb_build_object('account_id',other.account_id,'email',other.email,'rsvp',other.rsvp,'joined_at',other.joined_at)) from public.nng_shared_members other where other.plan_id=p.id)) as plan
+      const rows = (await db.query(`select m.plan_id, jsonb_build_object('revision',p.revision,'locked_version',p.locked_version,'status',p.status,'cancellation_reason',p.cancellation_reason,'details',p.details,'participants',
+        (select jsonb_agg(jsonb_build_object('account_id',other.account_id,'email',other.email,'rsvp',other.rsvp,'joined_at',other.joined_at,'seen_version',other.seen_version)) from public.nng_shared_members other where other.plan_id=p.id)) as plan
         from public.nng_shared_members m join public.nng_shared_plans p on p.id=m.plan_id where m.email=$1 and m.plan_id=any($2::uuid[])`, [email, ids])).rows;
       return {ok:true,json:async()=>rows};
     }
@@ -172,6 +176,7 @@ test('admin metrics count actual shared records, and API/database roles cannot b
     await db.exec(`set role ${role}`);
     await assert.rejects(db.query('select public.nng_shared_view($1)',[plan.id]), /permission denied/);
     await assert.rejects(db.query("select public.nng_shared('owner@example.com',true,'plan.metrics')"), /permission denied/);
+    await assert.rejects(db.query("select public.nng_shared_core('owner@example.com',true,'plan.metrics')"), /permission denied/);
     await assert.rejects(db.query('select * from public.nng_shared_members'), /permission denied/);
     await db.exec('reset role');
   }
@@ -277,11 +282,16 @@ test('only the organizer cancels a current revision; readers retain the plan, pa
   assert.deepEqual((await ok(owner, 'plan.cancel', command)).plan, canceled);
   assert.equal((await request(owner, 'plan.cancel', { ...command, cancellationReason: 'Different reason' })).statusCode, 409);
   assert.equal((await request(member, 'plan.cancel', command)).statusCode, 403);
-  assert.deepEqual((await ok(member, 'plan.get', { planId })).plan, canceled);
+  const memberParticipants = canceled.participants.map(person => {
+    const visible = { ...person };
+    if (visible.displayName !== member) delete visible.seenVersion;
+    return visible;
+  });
+  assert.deepEqual((await ok(member, 'plan.get', { planId })).plan, { ...canceled, participants: memberParticipants });
   const summary = (await ok(member, 'plan.list')).plans.find(row => row.id === planId);
   assert.equal(summary.status, 'canceled');
   assert.equal(summary.cancellationReason, 'Weather changed');
-  assert.deepEqual(summary.participants, canceled.participants);
+  assert.deepEqual(summary.participants, memberParticipants);
   const terminal = {planId, revision:canceled.revision};
   for (const [action, data] of [
     ['plan.reopen', terminal], ['plan.lock', terminal], ['plan.update', {...terminal, details}],
@@ -322,4 +332,118 @@ test('planning can be canceled without a reason; completion and cancellation can
   assert.deepEqual(result.map(r=>r.statusCode).sort(), [200,409]);
   const persisted = (await ok(owner, 'plan.get', {planId:pending.id})).plan;
   assert.notEqual(persisted.status==='canceled', persisted.outingCompleted);
+});
+
+test('a member explicitly acknowledges the locked version independently of RSVP, attendance and ordinary revisions', async () => {
+  const owner = 'owner@example.com', member = 'friend@example.com', otherMember = 'ack-other@example.com';
+  const stop = { place: { title: 'The library', provider: 'manual' }, durationMinutes: 30 };
+  let shared = (await ok(owner, 'plan.create', { sourceKey: 'versioned-ack', details: { ...details, stops: [stop] } })).plan;
+  const planId = shared.id;
+  const seen = (plan, email) => plan.participants.find(person => person.displayName === email).seenVersion;
+  const read = async email => (await ok(email, 'plan.get', { planId })).plan;
+  const acknowledge = (email, version, extra) => request(email, 'plan.acknowledge', { planId, lockedVersion: version, ...extra });
+  assert.equal(shared.lockedVersion, 0);
+  await ok(owner, 'plan.invite', { planId, email: member });
+  shared = await read(member);
+  assert.equal((await acknowledge(member, 1)).statusCode, 409);
+  shared = (await ok(owner, 'plan.lock', { planId, revision: shared.revision })).plan;
+  assert.equal(shared.lockedVersion, 1);
+  const firstRevision = shared.revision;
+  await ok(member, 'plan.rsvp', { planId, rsvp: 'cant_make_it' });
+  await ok(owner, 'plan.invite', { planId, email: otherMember });
+  await ok(otherMember);
+  shared = await read(otherMember);
+  assert.ok(shared.revision > firstRevision);
+  assert.equal(shared.lockedVersion, 1);
+  assert.equal(seen(shared, member), undefined);
+  assert.equal(seen(shared, otherMember), null);
+  assert.equal((await acknowledge(owner, 1)).statusCode, 403);
+  for (const invalid of [undefined, 0, -1, 1.5, '1', 2147483648]) {
+    assert.equal((await acknowledge(member, invalid)).statusCode, 400);
+  }
+  const beforeAck = shared.revision;
+  const signals = async () => (await db.query(`select count(*) as total from nng_learning_events e
+    join nng_outings o on o.id=e.outing_id where o.shared_id=$1`, [planId])).rows[0].total;
+  const signalsBeforeAck = await signals();
+  const results = await Promise.all([
+    acknowledge(member, 1, { revision: firstRevision, email: otherMember, userId: shared.ownerId }),
+    acknowledge(member, 1),
+  ]);
+  assert.ok(results.every(result => result.statusCode === 200));
+  assert.ok(results.every(result => seen(result.body.plan, member) === 1 && seen(result.body.plan, otherMember) === undefined));
+  assert.equal(await signals(), signalsBeforeAck);
+  shared = await read(owner);
+  assert.equal(shared.revision, beforeAck + 1);
+  assert.equal(shared.lockedVersion, 1);
+  assert.equal(seen(shared, member), 1);
+  assert.equal(seen(shared, otherMember), null);
+  assert.equal(seen(shared, owner), null);
+  const summary = (await ok(owner, 'plan.list')).plans.find(row => row.id === planId);
+  assert.equal(summary.lockedVersion, 1);
+  assert.equal(seen(summary, member), 1);
+  assert.equal(shared.participants.find(person => person.displayName === member).rsvp, 'cant_make_it');
+  assert.equal(shared.outingCompleted, false);
+  assert.equal((await ok(owner, 'learn.outing', { sharedId: planId })).completed, false);
+  // Old HTTP handlers also return the RPC JSON directly. Only the organizer can see a peer's receipt there.
+  const oldClientView = (await rpc('nng_shared', otherMember, 'plan.get', { planId })).plan;
+  const memberSummary = (await ok(otherMember, 'plan.list')).plans.find(row => row.id === planId);
+  const memberRsvp = (await ok(otherMember, 'plan.rsvp', { planId, rsvp: 'maybe' })).plan;
+  for (const result of [oldClientView, memberSummary, memberRsvp]) {
+    assert.equal(seen(result, member), undefined);
+    assert.equal(seen(result, otherMember), null);
+    assert.equal(result.participants.find(person => person.displayName === member).rsvp, 'cant_make_it');
+  }
+  shared = await read(owner);
+  shared = (await ok(owner, 'plan.reopen', { planId, revision: shared.revision })).plan;
+  assert.equal((await acknowledge(member, 1)).statusCode, 409);
+  shared = (await ok(owner, 'plan.update', { planId, revision: shared.revision, details: { ...details, timeWindow: 'Afternoon' } })).plan;
+  shared = (await ok(owner, 'plan.lock', { planId, revision: shared.revision })).plan;
+  assert.equal(shared.lockedVersion, 2);
+  assert.equal(seen(shared, member), 1);
+  assert.equal((await acknowledge(member, 1)).statusCode, 409);
+  assert.equal((await read(owner)).revision, shared.revision);
+  assert.equal((await acknowledge(member, 2)).statusCode, 200);
+  shared = await read(owner);
+  assert.equal(seen(shared, member), 2);
+  assert.equal(seen(shared, otherMember), null);
+  shared = (await ok(owner, 'plan.removeMember', { planId, revision: shared.revision, email: member })).plan;
+  assert.equal((await acknowledge(member, 2)).statusCode, 404);
+  shared = (await ok(owner, 'plan.invite', { planId, email: member })).plan;
+  assert.equal(seen(shared, member), null);
+  shared = (await ok(owner, 'plan.cancel', { planId, revision: shared.revision })).plan;
+  assert.equal((await acknowledge(otherMember, 2)).statusCode, 409);
+});
+
+test('migration gives existing locked plans an initial version and all existing members an unset acknowledgment', async () => {
+  const database = new PGlite();
+  try {
+    await setupDatabase(database, migrations.filter(file => file < '009'));
+    const owner = 'owner@example.com', invitee = 'outsider@example.com';
+    const invoke = async (fn, email, action, data = {}) => {
+      const result = await database.query(`select public.${fn}($1,false,$2,$3) as data`, [email, action, JSON.stringify(data)]);
+      assert.ok(!result.rows[0].data.error);
+      return result.rows[0].data;
+    };
+    await invoke('nng_alpha', owner, 'load');
+    await invoke('nng_alpha', invitee, 'load');
+    const draft = (await invoke('nng_shared', owner, 'plan.create', {
+      sourceKey: 'pre-migration', details: { ...details, stops: [{ place: { title: 'Old stop', provider: 'manual' } }] },
+    })).plan;
+    const planId = draft.id;
+    await invoke('nng_shared', owner, 'plan.invite', { planId, email: invitee });
+    const rsvp = (await invoke('nng_shared', invitee, 'plan.rsvp', { planId, rsvp: 'going' })).plan;
+    const locked = (await invoke('nng_shared', owner, 'plan.lock', { planId, revision: rsvp.revision })).plan;
+    assert.equal(locked.lockedVersion, undefined);
+    await database.exec(readFileSync('supabase/migrations/009_locked_itinerary_acknowledgments.sql', 'utf8'));
+    await database.exec('set role service_role');
+    const upgraded = (await invoke('nng_shared', owner, 'plan.get', { planId })).plan;
+    assert.equal(upgraded.lockedVersion, 1);
+    assert.equal(upgraded.revision, locked.revision);
+    assert.ok(upgraded.participants.every(person => person.seenVersion === null));
+    assert.equal(upgraded.participants.find(person => person.displayName === invitee).rsvp, 'going');
+    const seen = (await invoke('nng_shared', invitee, 'plan.acknowledge', { planId, lockedVersion: 1 })).plan;
+    assert.equal(seen.participants.find(person => person.displayName === invitee).seenVersion, 1);
+  } finally {
+    await database.close();
+  }
 });
