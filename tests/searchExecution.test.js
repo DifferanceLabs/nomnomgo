@@ -107,6 +107,20 @@ function appHandler(name, context, filename = 'App.tsx') {
   return vm.runInNewContext(js, context);
 }
 
+test('venue cards describe the active action for discovery, planning and suggestions', () => {
+  const defaults = { nowDiscovering: false, nowPlanCreating: false, planningSuggestionMode: false, isSuggested: false, isSelected: false };
+  for (const [state, expected] of [
+    [{ nowDiscovering: true }, 'Add to plan'],
+    [{ nowDiscovering: true, nowPlanCreating: true }, 'Adding'],
+    [{}, 'Add to plan'],
+    [{ isSelected: true }, 'In plan'],
+    [{ planningSuggestionMode: true }, 'Suggest'],
+    [{ planningSuggestionMode: true, isSuggested: true }, 'Suggested'],
+  ]) {
+    assert.equal(appHandler('resultActionLabel', { ...defaults, ...state }), expected);
+  }
+});
+
 test('place details reuse fresh special hours and refresh stale or regular-only data', async () => {
   let details;
   let calls = 0;

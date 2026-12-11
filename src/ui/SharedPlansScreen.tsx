@@ -12,6 +12,7 @@ import { type NomNomGoTheme } from './theme';
 import { DateField } from './DateField';
 import { ShareMessage } from './ShareMessage';
 import { FriendsPanel } from './FriendsPanel';
+import { InviteFormSection } from './InviteFormSection';
 import { PlanWorkspaceHeader } from './PlanWorkspaceHeader';
 import { SharedPlanCardSchedule } from './SharedPlanCardSchedule';
 import { planLocationLabel } from '../domain/planLocation';
@@ -37,6 +38,7 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
   const [search, setSearch] = useState('');
   const [removingMember, setRemovingMember] = useState('');
   const [inviteOpen, setInviteOpen] = useState(false);
+  const planScrollRef = useRef<ScrollView>(null);
   const [pendingNavigation, setPendingNavigation] = useState<(() => void) | null>(null);
   const draftSnapshot = useRef('');
   const [loading, setLoading] = useState(true);
@@ -182,7 +184,7 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
         <View style={styles.row}><Button label="Keep editing" size="compact" onPress={() => setPendingNavigation(null)} /><Button label="Discard changes" size="compact" tone="danger" onPress={() => { const action = pendingNavigation; setPendingNavigation(null); action(); }} /></View>
       </View> : null}
     </View> : null}
-    <ScrollView contentContainerStyle={[styles.content, plan && !editing && styles.planContent]} keyboardShouldPersistTaps="handled">
+    <ScrollView ref={planScrollRef} contentContainerStyle={[styles.content, plan && !editing && styles.planContent]} keyboardShouldPersistTaps="handled">
       {plan && !editing ? <PlanWorkspaceHeader section={section === 'plan' ? 'plan' : 'friends'} count={plan.participants.length}
         title={plan.title} dateLabel={planDateRangeLabel(schedule!.dateStart, schedule!.dateEnd)} timeLabel={schedule!.timeLabel} planningWindowLabel={schedule!.planningWindowLabel}
         locationLabel={planLocationLabel(plan.stops.map((stop) => stop.place))} stopCount={plan.stops.length} locked={locked} canceled={canceled} cancellationReason={plan.cancellationReason} participants={plan.participants}
@@ -248,15 +250,14 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
         </View> : null}
         {section === 'people' ? <>
         {onOpenFriends ? <Button label="Manage my friends" size="compact" onPress={() => navigate(onOpenFriends)} disabled={busy} /> : null}
-        {!canceled ? <Button label={inviteOpen ? 'Done inviting' : 'Invite people'} tone="primary" onPress={() => setInviteOpen(!inviteOpen)} disabled={busy} /> : null}
-        {!canceled && inviteOpen ? <View style={styles.card}>
-          <Text style={styles.title}>Invite people</Text>
-          <FriendsPanel onInvite={invite} excludedEmails={plan.participants.map((member) => member.displayName)} disabled={busy || !!syncError} />
-          <Text style={styles.copy}>Or invite someone new using their Google email. First sign-in connects you as friends.</Text>
+        {!canceled ? <Button label={inviteOpen ? 'Close invite form' : 'Invite people'} tone="primary" onPress={() => setInviteOpen(!inviteOpen)} disabled={busy} /> : null}
+        {!canceled && inviteOpen ? <InviteFormSection title="Invite people" titleStyle={styles.title} style={styles.card} scrollRef={planScrollRef}>
+          <Text style={styles.copy}>Invite someone using their Google email. First sign-in connects you as friends.</Text>
           <TextInput accessibilityLabel="Plan invitee Google email" style={styles.input} value={inviteEmail} onChangeText={setInviteEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} editable={!busy} />
           <Button label="Invite by email or text" onPress={() => invite()} loading={busy} disabled={!!syncError || !inviteEmail.trim()} />
           {preparedEmail ? <ShareMessage email={preparedEmail} message={`Join me for ${plan.title}: ${sharedPlanUrl(plan.id)} . Sign in through Differance Labs with Google using ${preparedEmail}, then open NomNomGo. You can RSVP and help choose our stops. Your access is ready. If you are new to NomNomGo, your first sign-in connects us as friends for future plans.`} /> : null}
-        </View> : null}
+          <FriendsPanel onInvite={invite} excludedEmails={plan.participants.map((member) => member.displayName)} disabled={busy || !!syncError} />
+        </InviteFormSection> : null}
         <View style={styles.card}>
           <Text style={styles.title}>People</Text>
           {plan.participants.map((person) => <View key={person.displayName} style={styles.person}>

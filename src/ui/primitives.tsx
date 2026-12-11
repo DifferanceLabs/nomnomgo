@@ -786,6 +786,7 @@ export function TimelineStopCard({
 
 export type BottomNavigationItem<T extends string> = {
   key: T;
+  buttonRef?: React.Ref<View>;
   label: string;
   icon: ReactNode;
   selectedIcon?: ReactNode;
@@ -826,6 +827,7 @@ function BottomNavigationTab<T extends string>({
   const foreground = active ? navigation.activeForeground : navigation.inactiveForeground;
   return (
     <TouchableOpacity
+      ref={item.buttonRef}
       style={[styles.navigationTab, item.disabled && styles.disabled]}
       onPress={() => { void onSelect(item.key); }}
       activeOpacity={0.76}

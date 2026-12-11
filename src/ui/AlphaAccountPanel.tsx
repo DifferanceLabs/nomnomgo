@@ -1,10 +1,11 @@
 import type { NomNomGoTheme } from './theme';
 import { useTheme, useThemedStyles } from './ThemeProvider';
-import React, { useState } from 'react';
-import { Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useState, type RefObject } from 'react';
+import { Platform, type ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { accountRequest, getAlphaAccount } from '../data/accountStorage';
 import { ActionButton as Button } from './primitives';
 import { ShareMessage } from './ShareMessage';
+import { InviteFormSection } from './InviteFormSection';
 
 const metricsLabels: Record<string, string> = {
   friendships: 'Active friendships',
@@ -19,7 +20,7 @@ const metricsLabels: Record<string, string> = {
   rsvpChanges: 'RSVP changes', planInvitations: 'Plan invitations created',
 };
 
-export function AlphaAccountPanel({ onOpenSharedPlans }: { onOpenSharedPlans?: () => void }) {
+export function AlphaAccountPanel({ onOpenSharedPlans, inviteScrollRef }: { onOpenSharedPlans?: () => void; inviteScrollRef?: RefObject<ScrollView | null> }) {
   const { theme: { colors } } = useTheme();
   const styles = useThemedStyles(createStyles);
   const account = getAlphaAccount();
@@ -56,8 +57,7 @@ export function AlphaAccountPanel({ onOpenSharedPlans }: { onOpenSharedPlans?: (
     catch (error) { setMessage(error instanceof Error ? error.message : 'Could not load usage.'); }
   };
   return (
-    <View style={styles.panel}>
-      <Text style={styles.title}>Invite a friend</Text>
+    <InviteFormSection title="Invite a friend" titleStyle={styles.title} style={styles.panel} scrollRef={inviteScrollRef}>
       <Text style={styles.copy}>Use their Google email. Their first sign-in connects you as friends. Up to 10 new invites a day.</Text>
       <TextInput
         style={styles.input} value={email} onChangeText={setEmail} placeholder="Their Google account email"
@@ -75,7 +75,7 @@ export function AlphaAccountPanel({ onOpenSharedPlans }: { onOpenSharedPlans?: (
           <Text style={styles.copy}>Places counts are reported by clients and omit other providers and some request types. They are not billing totals.</Text>
         </View>
       ) : null}
-    </View>
+    </InviteFormSection>
   );
 }
 

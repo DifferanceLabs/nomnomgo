@@ -12,6 +12,9 @@ Exercise active Now, Later, plan editing, discovery, saved plans, local particip
 
 ## Acceptance Criteria
 
+- A venue card labels its existing add, suggestion or selected action. The map and exclusion actions remain identifiable and reachable on a narrow screen.
+- Saved plans distinguish **Load into planner** from **Delete saved plan**. Deleting still requires confirmation for the named copy.
+- Choosing **Invite someone new** brings the account invitation form into view. Opening and closing a plan invitation preserves its plan context. Keyboard users can return from Profile to the control that opened it.
 - Show the outing's name, date or date range, and group at cancellation and feedback. When two outings have similar names, confirming cancellation or saving feedback changes only the outing identified beside the action. Switching plans dismisses any cancellation confirmation for the previous outing.
 - Home, Plans, Plan and Friends show the same estimated finish after the organizer changes a stop duration, locks the plan and either member reopens it. The saved planning window has its own label. Incomplete timing data leaves the finish unknown, and an overnight finish identifies the following day.
 - After saving a personal itinerary and then changing its lock state, the save control reflects whether the stored copy matches. Saving again and loading the same copy restores the intended lock state, stop order and durations.
@@ -40,6 +43,8 @@ Exercise active Now, Later, plan editing, discovery, saved plans, local particip
 - Production is verified through GitHub, Vercel, and an unauthenticated gate probe.
 
 ## Validation
+
+- The December 11 design retest used desktop Chromium and phone-sized WebKit and Chromium with isolated accounts. Testers read the venue actions, loaded two similarly named saved copies, canceled a deletion, and deleted only the intended copy. Account and plan invitations opened with the form in view. Closing Profile returned focus to its header or navigation opener.
 
 - On December 11, separate organizer and invitee browser sessions compared similarly named Sunday dinners on December 13 and December 20. The organizer canceled the first, then the invitee left feedback on the second after completion. Database snapshots verified each action against the outing ID and the unchanged control outings. A personal save linked to a renamed shared outing showed its current shared details. Switching outings dismissed the previous cancellation reason and confirmation.
 

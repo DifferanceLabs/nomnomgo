@@ -3158,6 +3158,22 @@ function NomNomGoApp() {
   const [toastMessage, setToastMessage] = useState('');
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [accountTab, setAccountTab] = useState<'account' | 'friends'>('account');
+  const [revealAccountInvite, setRevealAccountInvite] = useState(false);
+  const accountScrollRef = useRef<ScrollView>(null);
+  const headerProfileRef = useRef<View>(null);
+  const profileTabRef = useRef<View>(null);
+  const profileOpener = useRef(profileTabRef);
+  const restoreProfileFocus = useRef(false);
+  const dismissProfile = () => {
+    restoreProfileFocus.current = true;
+    setAccountSettingsOpen(false);
+  };
+  const onProfileDismissed = () => {
+    if (Platform.OS !== 'web' || !restoreProfileFocus.current) return;
+    restoreProfileFocus.current = false;
+    const opener = profileOpener.current.current ?? profileTabRef.current;
+    if (opener instanceof HTMLElement) opener.focus({ preventScroll: true });
+  };
   const [peopleGroupsOpen, setPeopleGroupsOpen] = useState(false);
   const [planPeopleOpen, setPlanPeopleOpen] = useState(false);
   const [authLoaded, setAuthLoaded] = useState(false);
@@ -4193,9 +4209,9 @@ function NomNomGoApp() {
     addLog('Navigation: current plan');
   };
 
-  const handleMainNavigation = (key: MainNavigationKey, fromShared = false): void => {
+  const handleMainNavigation = (key: MainNavigationKey, fromShared = false, profileTrigger = profileTabRef): void => {
     if (sharedEditor && !fromShared) {
-      void saveSharedEditor().then((saved) => { if (saved) { setSharedEditor(null); handleMainNavigation(key, true); } });
+      void saveSharedEditor().then((saved) => { if (saved) { setSharedEditor(null); handleMainNavigation(key, true, profileTrigger); } });
       return;
     }
     if (key === 'home') {
@@ -4212,6 +4228,9 @@ function NomNomGoApp() {
       return;
     }
     closeTransientSurfaces();
+    profileOpener.current = profileTrigger;
+    restoreProfileFocus.current = false;
+    setRevealAccountInvite(false);
     setAccountTab('account');
     setAccountSettingsOpen(true);
   };
@@ -8239,6 +8258,9 @@ function NomNomGoApp() {
       handleMainNavigation(key);
     }} onOpenFriends={() => {
       closeSharedWorkspace();
+      profileOpener.current = profileTabRef;
+      restoreProfileFocus.current = false;
+      setRevealAccountInvite(false);
       setAccountTab('friends');
       setAccountSettingsOpen(true);
     }} />;
@@ -8571,7 +8593,8 @@ function NomNomGoApp() {
         trailing={(
           <TouchableOpacity
             style={[styles.accountIconButton, styles.darkChip]}
-            onPress={() => handleMainNavigation('profile')}
+            ref={headerProfileRef}
+            onPress={() => handleMainNavigation('profile', false, headerProfileRef)}
             accessibilityRole="button"
             accessibilityLabel="Open profile settings"
           >
@@ -8591,22 +8614,23 @@ function NomNomGoApp() {
         visible={accountSettingsOpen}
         animationType="fade"
         transparent
-        onRequestClose={() => setAccountSettingsOpen(false)}
+        onRequestClose={dismissProfile}
+        onDismiss={onProfileDismissed}
       >
-        <TouchableOpacity style={styles.accountOverlay} activeOpacity={1} onPress={() => setAccountSettingsOpen(false)}>
+        <TouchableOpacity style={styles.accountOverlay} activeOpacity={1} onPress={dismissProfile}>
           <TouchableOpacity style={[styles.accountCard, isDarkMode && styles.darkModalCard]} activeOpacity={1} onPress={(event) => event.stopPropagation()}>
             <Text style={[styles.accountName, isDarkMode && styles.darkText]}>{getAlphaAccount() ? 'Your profile' : 'User settings'}</Text>
             {getAlphaAccount() ? <View style={styles.accountActions} accessibilityRole="tablist">
               {(['account', 'friends'] as const).map((tab) => <TouchableOpacity
                 key={tab} accessibilityRole="tab" accessibilityLabel={tab === 'account' ? 'Account' : 'Friends'}
-                accessibilityState={{ selected: accountTab === tab }} onPress={() => setAccountTab(tab)}
+                accessibilityState={{ selected: accountTab === tab }} onPress={() => { setRevealAccountInvite(false); setAccountTab(tab); }}
                 style={{ flex: 1, minHeight: 44, padding: 12, borderRadius: 10, backgroundColor: accountTab === tab ? colors.tealSoft : colors.surfaceInteractive }}
               ><Text style={{ color: accountTab === tab ? colors.teal : colors.textPrimary, fontWeight: '700', textAlign: 'center' }}>{tab === 'account' ? 'Account' : 'Friends'}</Text></TouchableOpacity>)}
             </View> : null}
-            <ScrollView key={accountTab} style={{ maxHeight: 420 }} keyboardShouldPersistTaps="handled">
+            <ScrollView ref={accountScrollRef} key={accountTab} style={{ maxHeight: 420 }} keyboardShouldPersistTaps="handled">
             {getAlphaAccount() && accountTab === 'friends' ? <View style={{ gap: 12, marginVertical: 12 }}>
               <FriendsPanel />
-              <Button label="Invite someone new" onPress={() => setAccountTab('account')} compact />
+              <Button label="Invite someone new" onPress={() => { setRevealAccountInvite(true); setAccountTab('account'); }} compact />
               <Button label="Make a plan with friends" onPress={() => { setAccountSettingsOpen(false); setSharedWorkspace({}); }} compact />
             </View> : <>
             <View style={styles.accountSettingList}>
@@ -8616,7 +8640,7 @@ function NomNomGoApp() {
               </View>
             </View>
             <AppearancePreferences />
-            <AlphaAccountPanel onOpenSharedPlans={() => { setAccountSettingsOpen(false); setSharedWorkspace({}); }} />
+            <AlphaAccountPanel inviteScrollRef={revealAccountInvite ? accountScrollRef : undefined} onOpenSharedPlans={() => { setAccountSettingsOpen(false); setSharedWorkspace({}); }} />
             <View style={styles.accountActions}>
               <Button
                 label={getAlphaAccount() ? 'Sign out of NomNomGo' : 'Switch user'}
@@ -8629,7 +8653,7 @@ function NomNomGoApp() {
             </View>
             </>}
             </ScrollView>
-            <Button label="Close profile" onPress={() => setAccountSettingsOpen(false)} compact />
+            <Button label="Close profile" onPress={dismissProfile} compact />
           </TouchableOpacity>
         </TouchableOpacity>
       </Modal>
@@ -10012,8 +10036,15 @@ function NomNomGoApp() {
                     </Text>
                   </View>
                   <View style={styles.savedPlanActions}>
-                    <Button label="Load" onPress={() => loadSavedPlan(saved)} primary compact />
-                    <Button label="Delete" onPress={() => requestDeleteSavedPlan(saved)} danger compact />
+                    <Button label="Load into planner" onPress={() => loadSavedPlan(saved)} primary compact />
+                    <ActionButton
+                      label="Delete saved plan"
+                      tone="ghost"
+                      size="compact"
+                      style={[styles.compactButton, styles.destructiveOutline]}
+                      textStyle={styles.destructiveOutlineText}
+                      onPress={() => { Keyboard.dismiss(); requestDeleteSavedPlan(saved); }}
+                    />
                   </View>
                 </View>
               )) : (
@@ -10344,14 +10375,14 @@ function NomNomGoApp() {
             const resultActionLabel = nowDiscovering
               ? nowPlanCreating
                 ? 'Adding'
-                : 'Add'
+                : 'Add to plan'
               : planningSuggestionMode
                 ? isSuggested
                   ? 'Suggested'
                   : 'Suggest'
                 : isSelected
                   ? 'In plan'
-                  : 'Add';
+                  : 'Add to plan';
             const resultActionIcon: React.ComponentProps<typeof Ionicons>['name'] = nowDiscovering
               ? 'add'
               : planningSuggestionMode
@@ -10372,6 +10403,8 @@ function NomNomGoApp() {
               <View style={[styles.buttonRow, styles.resultCardActionRow]}>
                 <CardIconButton
                   label={resultActionLabel}
+                  accessibilityLabel={`${resultActionLabel}: ${card.title}`}
+                  showLabel
                   icon={resultActionIcon}
                   onPress={() => selectCard(card)}
                   success={nowDiscovering ? true : !isSelected && !isSuggested}
@@ -10387,7 +10420,7 @@ function NomNomGoApp() {
                   <CardIconButton label="Open event" icon="ticket-outline" onPress={() => openCardEvent(card)} />
                 ) : null}
                 {card.kind !== 'event' || card.mapsUri || (typeof card.lat === 'number' && typeof card.lng === 'number') ? (
-                  <CardIconButton label="Map" icon="map-outline" onPress={() => openCardMaps(card)} />
+                  <CardIconButton label="Map" accessibilityLabel={`Map: ${card.title}`} showLabel icon="map-outline" onPress={() => openCardMaps(card)} />
                 ) : null}
                 {canOpenPlaceWebsite(card) ? (
                   <CardIconButton label="Website" icon="globe-outline" onPress={() => openCardWebsite(card)} />
@@ -10395,7 +10428,14 @@ function NomNomGoApp() {
                 {!nowDiscovering ? (
                   <CardIconButton label="Share" icon="share-outline" onPress={() => openQuickShare({ kind: 'card', slot: resultMode, card })} />
                 ) : null}
-                <CardIconButton label="Don't recommend again" icon="ban-outline" onPress={() => neverRecommendCard(card)} danger />
+                <CardIconButton
+                  label="Don't recommend again"
+                  accessibilityLabel={`Don't recommend again: ${card.title}`}
+                  showLabel
+                  icon="ban-outline"
+                  onPress={() => neverRecommendCard(card)}
+                  quietDanger
+                />
               </View>
               {distanceLabel && startDistanceText ? (
                 <Text style={[styles.cardDistance, styles.darkMutedText]}>{distanceLabel}</Text>
@@ -10438,9 +10478,10 @@ function NomNomGoApp() {
                   onPress={() => toggleFavorite(placeDetailCard)}
                   accessibilityRole="button"
                   accessibilityLabel={memory.favorites.includes(placeDetailCard.id) ? 'Remove from saved places' : 'Save place'}
+                  accessibilityState={{ selected: memory.favorites.includes(placeDetailCard.id) }}
                 >
                   <Ionicons
-                    name={memory.favorites.includes(placeDetailCard.id) ? 'heart' : 'heart-outline'}
+                    name={memory.favorites.includes(placeDetailCard.id) ? 'star' : 'star-outline'}
                     size={22}
                     color={memory.favorites.includes(placeDetailCard.id) ? colors.coral : colors.textPrimary}
                   />
@@ -10522,7 +10563,7 @@ function NomNomGoApp() {
                   accessibilityLabel={memory.favorites.includes(placeDetailCard.id) ? 'Remove from saved places' : 'Save place'}
                   accessibilityState={{ selected: memory.favorites.includes(placeDetailCard.id) }}
                 >
-                  <Ionicons name={memory.favorites.includes(placeDetailCard.id) ? 'heart' : 'heart-outline'} size={22} color={colors.textInverse} />
+                  <Ionicons name={memory.favorites.includes(placeDetailCard.id) ? 'star' : 'star-outline'} size={22} color={colors.textInverse} />
                   <Text style={[styles.placeDetailActionText, styles.placeDetailActionTextDark]}>
                     {memory.favorites.includes(placeDetailCard.id) ? 'Saved' : 'Save'}
                   </Text>
@@ -10973,6 +11014,7 @@ function NomNomGoApp() {
         },
         {
           key: 'profile',
+          buttonRef: profileTabRef,
           label: 'Profile',
           icon: <Ionicons name="person-outline" size={iconSizes.md} color={colors.textTertiary} />,
           selectedIcon: <Ionicons name="person" size={iconSizes.md} color={colors.coral} />,
@@ -11225,6 +11267,9 @@ function PlanningSuggestionCard({
 
 function CardIconButton({
   label,
+  accessibilityLabel,
+  showLabel,
+  quietDanger,
   icon,
   onPress,
   primary,
@@ -11234,6 +11279,9 @@ function CardIconButton({
   disabled,
 }: {
   label: string;
+  accessibilityLabel?: string;
+  showLabel?: boolean;
+  quietDanger?: boolean;
   icon: React.ComponentProps<typeof Ionicons>['name'];
   onPress: () => void;
   primary?: boolean;
@@ -11242,12 +11290,16 @@ function CardIconButton({
   active?: boolean;
   disabled?: boolean;
 }) {
-  const { theme: { colors } } = useTheme();
+  const { theme: { colors, semanticTones } } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const foreground = quietDanger ? semanticTones.danger.accent : active ? colors.amber :
+    (primary || success || danger) ? colors.textInverse : colors.textPrimary;
   return (
     <TouchableOpacity
       style={[
         styles.cardIconButton,
+        showLabel && styles.captionedCardButton,
+        quietDanger && styles.destructiveOutline,
         primary && styles.primaryButton,
         success && styles.successButton,
         danger && styles.dangerButton,
@@ -11260,14 +11312,11 @@ function CardIconButton({
       }}
       disabled={disabled}
       accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled: Boolean(disabled) }}
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ disabled: Boolean(disabled), selected: active }}
     >
-      <Ionicons
-        name={icon}
-        size={20}
-        color={active ? colors.amber : (primary || success || danger) ? colors.textInverse : colors.textPrimary}
-      />
+      <Ionicons name={icon} size={20} color={foreground} />
+      {showLabel ? <Text style={[typography.buttonCompact, styles.cardButtonCaption, { color: foreground }]}>{label}</Text> : null}
     </TouchableOpacity>
   );
 }
@@ -13460,7 +13509,8 @@ const createStyles = ({ colors, semanticTones }: NomNomGoTheme) => StyleSheet.cr
   },
   savedPlanActions: {
     flexDirection: 'row',
-    gap: 8,
+    columnGap: spacing.sm,
+    rowGap: spacing.xs,
     flexWrap: 'wrap',
   },
   startWithLabel: {
@@ -13871,12 +13921,9 @@ const createStyles = ({ colors, semanticTones }: NomNomGoTheme) => StyleSheet.cr
     marginTop: 12,
   },
   resultCardActionRow: {
-    width: 'auto',
-    maxWidth: 320,
     alignSelf: 'stretch',
-    marginHorizontal: -spacing.micro,
-    justifyContent: 'space-between',
-    columnGap: 0,
+    columnGap: spacing.xs,
+    rowGap: spacing.xs,
   },
   button: {
     minHeight: controls.buttonHeight,
@@ -13894,6 +13941,27 @@ const createStyles = ({ colors, semanticTones }: NomNomGoTheme) => StyleSheet.cr
     backgroundColor: colors.surfaceInteractive,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  captionedCardButton: {
+    width: 'auto',
+    maxWidth: '100%',
+    minHeight: controls.minimumTouchTarget,
+    height: 'auto',
+    flexDirection: 'row',
+    gap: spacing.micro,
+    paddingHorizontal: 10,
+    paddingVertical: spacing.xs,
+  },
+  cardButtonCaption: {
+    flexShrink: 1,
+  },
+  destructiveOutline: {
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  destructiveOutlineText: {
+    color: semanticTones.danger.accent,
   },
   cardIconButtonActive: {
     borderWidth: 1,
