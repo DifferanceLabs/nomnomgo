@@ -12,11 +12,36 @@ function load(path, dependencies) {
   vm.runInNewContext(compiled, context);
   return context.exports;
 }
-const { themes } = load('src/ui/theme.ts', {
+const theme = load('src/ui/theme.ts', {
   'react-native': { Platform: { select: (options) => options.web }, StyleSheet: { hairlineWidth: 1 } },
 });
+const { themes } = theme;
 const { readAppearancePreference, resolveAppearance } = load('src/ui/ThemeProvider.tsx', {
   react: { createContext: () => ({}) }, './theme': { themes },
+});
+
+test('a reopened outing exposes its saved feedback with a checked radio and a visible checkmark', () => {
+  const React = require('react');
+  const nativeWeb = require('react-native-web');
+  const { renderToStaticMarkup } = require('react-dom/server');
+  const themeProvider = { useTheme: () => ({ theme: themes.light }), useThemedStyles: () => ({}) };
+  const dependencies = { react: React, 'react/jsx-runtime': require('react/jsx-runtime'), 'react-native': nativeWeb, './theme': theme, './ThemeProvider': themeProvider };
+  const primitives = load('src/ui/primitives.tsx', dependencies);
+  for (const feedback of [null, 'more', 'different']) {
+    const saved = { completed: true, owner: true, stops: [], feedback };
+    const { OutingFeedback } = load('src/ui/OutingFeedback.tsx', {
+      ...dependencies, './primitives': primitives,
+      react: { useEffect() {}, useState: (initial) => [initial === null ? saved : initial, () => {}] },
+    });
+    const markup = renderToStaticMarkup(React.createElement(OutingFeedback, { onFavorite() {} }));
+    assert.match(markup, /role="radiogroup"/);
+    for (const [value, label] of [['more', 'More like this'], ['different', 'Something different']]) {
+      const startTag = markup.match(new RegExp('<[^>]+aria-label="' + label + '"[^>]*>'))[0];
+      assert.match(startTag, /role="radio"/);
+      assert.ok(startTag.includes('aria-checked="' + (value === feedback) + '"'));
+      assert.equal(markup.includes('✓ ' + label), value === feedback);
+    }
+  }
 });
 
 test('new, missing and invalid saved preferences default to System', () => {

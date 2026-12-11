@@ -5,6 +5,8 @@ const {
   DEFAULT_STOP_DURATION_MINUTES,
   DURATION_STEP_MINUTES,
   MIN_STOP_DURATION_MINUTES,
+  isPersonalPlanSaved,
+  savedOutingKey,
   adjustStopDurationMinutes,
   calculateItineraryTimeline,
   departureForArrival,
@@ -15,6 +17,20 @@ const {
   inferItineraryStopKind,
   snapStopDurationMinutes,
 } = require('../.route-import-test-build/src/domain/itinerary.js');
+
+test('personal save status follows the last saved draft or lock, including old copies', () => {
+  const old = { id: 'legacy', source: 'saved' };
+  const matches = (snapshot) => savedOutingKey(snapshot) === 'legacy';
+  assert.equal(isPersonalPlanSaved([old], { savedPlanId: 'legacy' }, matches), true);
+  assert.equal(isPersonalPlanSaved([old], { status: 'locked', savedPlanId: 'legacy' }, matches), false);
+  assert.equal(isPersonalPlanSaved([old], { status: 'locked' }, matches), false);
+  const locked = { ...old, id: 'resaved', outingKey: savedOutingKey(old), status: 'locked' };
+  assert.equal(savedOutingKey(locked), savedOutingKey(old));
+  assert.equal(isPersonalPlanSaved([locked], { status: 'locked' }, matches), true);
+  assert.equal(isPersonalPlanSaved([locked], { status: 'draft' }, matches), false);
+  assert.equal(isPersonalPlanSaved([locked], { status: 'locked' }, () => false), false);
+  assert.equal(isPersonalPlanSaved([{ ...locked, source: 'shared' }], { status: 'locked' }, matches), false);
+});
 
 test('infers each visual stop kind while respecting explicit and manual choices', () => {
   assert.equal(inferItineraryStopKind({ explicitKind: 'dessert', slot: 'activity' }), 'dessert');

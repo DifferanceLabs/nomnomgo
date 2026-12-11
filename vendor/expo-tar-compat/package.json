@@ -1,0 +1,10 @@
+{
+  "name": "@differancelabs/expo-tar-compat",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Expo CLI 54 extraction adapter for tar 8",
+  "main": "index.cjs",
+  "dependencies": {
+    "expo-cli-tar-upstream": "npm:tar@8.1.7"
+  }
+}

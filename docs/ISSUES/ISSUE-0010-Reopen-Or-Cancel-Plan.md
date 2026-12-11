@@ -21,9 +21,12 @@ Add controlled reopen and cancel actions for organizers when plans change after 
 - Reopen behavior is controlled and does not silently erase prior votes.
 - Participants can see that a plan changed state.
 - Invalid or unauthorized reopen and cancel attempts are blocked.
+- When an organizer cancels, members see **Canceled** and any supplied reason on reopening. The plan retains the itinerary, suggestions, votes and each person's prior RSVP.
+- A canceled outing creates no completion or preference signal. An untouched past outing stays unconfirmed. A completed outing and a canceled outing are mutually exclusive.
 
 ## Technical Notes
 
+- Apply `supabase/migrations/008_shared_plan_cancellation.sql` before deploying the account API that reads cancellation reasons.
 - Use the plan state machine and audit trail.
 - Avoid deleting historical suggestions or votes.
 

@@ -5,7 +5,14 @@ import { ActionButton, Chip } from './primitives';
 import { useTheme } from './ThemeProvider';
 
 type State=Awaited<ReturnType<typeof outingRequest>>;
-export function OutingFeedback({sourceKey,sharedId,onFavorite}:{sourceKey?:string;sharedId?:string;onFavorite:(raw:string)=>void}) {
+type OutingFeedbackProps = {
+  sourceKey?: string;
+  sharedId?: string;
+  onFavorite: (raw: string) => void;
+  onCompleted?: () => void;
+};
+
+export function OutingFeedback({ sourceKey, sharedId, onFavorite, onCompleted }: OutingFeedbackProps) {
   const [state,setState]=useState<State|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
@@ -42,10 +49,12 @@ export function OutingFeedback({sourceKey,sharedId,onFavorite}:{sourceKey?:strin
       const next=await outingRequest({action:value?'learn.feedback':'learn.complete',sourceKey,sharedId,value,placeId,
         actuals:Object.keys(actuals).length ? actuals : undefined});
       setState(next);
+      if (!value && next.completed) onCompleted?.();
       if(next.memory?.value) onFavorite(next.memory.value);
     }catch(e){setError(e instanceof Error ? e.message : 'Please try again.');}
     finally{setBusy(false);}
   }
+  if (state?.canceled) return <Text style={{fontWeight:'700',color:colors.textPrimary}}>Outing canceled</Text>;
   return <View style={{gap:6}}>
     {state?.owner && !state.completed && <><View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
       <ActionButton label="Mark complete" size="compact" onPress={()=>change()} disabled={busy}/>
@@ -54,9 +63,9 @@ export function OutingFeedback({sourceKey,sharedId,onFavorite}:{sourceKey?:strin
         <TextInput key={label} accessibilityLabel={label} placeholder={label} value={value}
           onChangeText={set} keyboardType="decimal-pad" placeholderTextColor={colors.textTertiary} style={{color:colors.textPrimary,minHeight:36}}/>)}</View>}</>}
     {state?.completed && <><Text style={{fontWeight:'700',color:colors.textPrimary}}>Outing completed</Text>
-    <View style={{flexDirection:'row',gap:6,flexWrap:'wrap'}}>
-      <Chip label="More like this" selected={state.feedback==='more'} disabled={busy} onPress={()=>change('more')}/>
-      <Chip label="Something different" selected={state.feedback==='different'} disabled={busy} onPress={()=>change('different')}/>
+    <View accessibilityRole="radiogroup" accessibilityLabel="Preference for future outings" style={{flexDirection:'row',gap:6,flexWrap:'wrap'}}>
+      <Chip accessibilityRole="radio" label="More like this" selected={state.feedback==='more'} disabled={busy} onPress={()=>change('more')}/>
+      <Chip accessibilityRole="radio" label="Something different" selected={state.feedback==='different'} disabled={busy} onPress={()=>change('different')}/>
     </View>
     {state.stops.filter((s,i,a)=>a.findIndex(other=>other.id===s.id)===i).map(s=><View key={s.id} style={{flexDirection:'row',alignItems:'center',gap:8,flexWrap:'wrap'}}>
       <Text style={{color:colors.textPrimary}}>{s.title}</Text><Chip label={s.favorite?'Favorited':'Favorite this place'} accessibilityLabel={'Favorite this place: '+s.title}

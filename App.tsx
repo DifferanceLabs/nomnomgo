@@ -38,10 +38,11 @@ import type { StarterSelection } from './src/domain/planStarters';
 import { HomeStart } from './src/ui/HomeStart';
 import { SharedPlansScreen } from './src/ui/SharedPlansScreen';
 import { PlanWorkspaceHeader } from './src/ui/PlanWorkspaceHeader';
+import { PlanCancellationControl } from './src/ui/PlanCancellationControl';
 import { GettingThereRow, type GettingThereSummary } from './src/ui/GettingThereRow';
 import { planLocationLabel } from './src/domain/planLocation';
 import { startForegroundRefresh } from './src/data/foregroundRefresh';
-import { changeSharedItinerary, createSharedPlan, getSharedPlan, newerSharedPlan, sharedItinerarySignature, sharedPlanStopKind, sharedPlanUrl, planIdFromUrl, planDateRangeLabel, type SharedPlan, type SharedPlanDraft } from './src/data/sharedPlans';
+import { changeSharedItinerary, changeSharedPlan, createSharedPlan, getSharedPlan, newerSharedPlan, sharedItinerarySignature, sharedPlanStopKind, sharedPlanUrl, planIdFromUrl, planDateRangeLabel, type SharedPlan, type SharedPlanDraft } from './src/data/sharedPlans';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Sortable, { type DropIndicatorComponentProps, type SortableFlexDragEndParams } from 'react-native-sortables';
 import Animated, { useAnimatedRef, useAnimatedStyle } from 'react-native-reanimated';
@@ -73,6 +74,8 @@ import {
   driveMinutesForMiles,
   pairingDistancePenalty,
   inferItineraryStopKind,
+  isPersonalPlanSaved,
+  savedOutingKey,
   snapStopDurationMinutes,
   type ItineraryStopKind,
 } from './src/domain/itinerary';
@@ -3441,7 +3444,7 @@ function NomNomGoApp() {
   };
   const resultRouteBias = lastStopDistanceAnchor ? searchRouteBiasForAnchorIndex(plan.stops.length - 1) : undefined;
   const displayedArrivalTimeForStop = (stop: ItineraryStop, index: number) =>
-    (plan.status === 'locked' ? plan.lockedArrivalTimes?.[stop.key] : undefined) ||
+    (plan.status === 'locked' || sharedEditor?.status === 'canceled' ? plan.lockedArrivalTimes?.[stop.key] : undefined) ||
     clockTimeFromMinutes(
       clockMinutes(clockTimeFromDate(new Date(activePlanTimelineBaseMs))) + itineraryArrivalMinutes(index),
     );
@@ -6630,7 +6633,8 @@ function NomNomGoApp() {
   };
 
   const planTitle = plan.title || activeBetaPlan?.title || titleForPlanStops(plan.stops);
-  const sharedEditorReadOnly = Boolean(sharedEditor && sharedEditor.ownerId !== getAlphaAccount()?.id);
+  const sharedEditorCanceled = sharedEditor?.status === 'canceled';
+  const sharedEditorReadOnly = Boolean(sharedEditor && (sharedEditorCanceled || sharedEditor.ownerId !== getAlphaAccount()?.id));
   const isPlanLocked = plan.status === 'locked' || sharedEditorReadOnly;
   const sharedEditorDirty = Boolean(sharedEditor && JSON.stringify(plan) !== sharedEditorSnapshot.current);
   useEffect(() => {
@@ -6706,8 +6710,12 @@ function NomNomGoApp() {
         if (!active || sharedStatusChangingRef.current || sharedEditorSavingRef.current) return;
         setSharedEditorAccessError('');
         const current = sharedEditorRef.current;
-        if (!current || newerSharedPlan(current, latest) !== latest || latest.revision === current.revision) return;
-        if (latest.status === current.status && sharedItinerarySignature(latest) === sharedItinerarySignature(current)) {
+        if (!current || newerSharedPlan(current, latest) !== latest) return;
+        if (latest.revision === current.revision && (!latest.outingCompleted || current.outingCompleted)) return;
+        if (latest.status === 'canceled' && current.status !== 'canceled') {
+          openSharedPlanEditor(latest);
+          if (sharedEditorDirty) showToast('This outing was canceled before your edits were saved.');
+        } else if (latest.status === current.status && sharedItinerarySignature(latest) === sharedItinerarySignature(current)) {
           sharedEditorRef.current = latest; setSharedEditor(latest);
         } else if (!sharedEditorDirty) openSharedPlanEditor(latest);
         else setSharedEditorConflict('This itinerary changed on another device. Your unsaved edits are still here.');
@@ -6765,7 +6773,7 @@ function NomNomGoApp() {
   const planInvitees = plan.invitees || [];
   const currentContextSignature = currentPlanContext();
   const savedPlanContentSignature = (saved: SavedPlan) => JSON.stringify({
-    title: saved.title, outingKey: saved.outingKey,
+    title: saved.title, outingKey: savedOutingKey(saved),
     planDateStart: dateRangeForSavedPlan(saved).start,
     planDateEnd: dateRangeForSavedPlan(saved).end,
     timeWindow: saved.timeWindow || '',
@@ -6794,9 +6802,8 @@ function NomNomGoApp() {
       selectedFeatures: stop.selectedFeatures || [],
     })),
   });
-  const isCurrentPlanSaved = sharedEditor ? !sharedEditorDirty : Boolean(plan.savedPlanId) ||
-    visibleSavedPlans.some((saved) =>
-    saved.source === 'saved' && savedPlanContentSignature(saved) === currentPlanContentSignature,
+  const isCurrentPlanSaved = sharedEditor ? !sharedEditorDirty : isPersonalPlanSaved(
+    visibleSavedPlans, plan, (saved) => savedPlanContentSignature(saved) === currentPlanContentSignature,
   );
 
   const cloneStopForSavedPlan = (stop: ItineraryStop, suffix = ''): ItineraryStop => ({
@@ -7088,6 +7095,29 @@ function NomNomGoApp() {
     addLog('Plan unlocked');
   };
 
+  const cancelSharedOuting = async (reason: string, reviewedRevision?: number) => {
+    if (!sharedEditor || sharedEditorReadOnly || sharedEditor.outingCompleted || sharedStatusChangingRef.current || sharedEditorSavingRef.current) return false;
+    if (reviewedRevision !== sharedEditor.revision) {
+      setSharedEditorConflict('The plan changed. Review it before canceling.');
+      return false;
+    }
+    sharedStatusChangingRef.current = true;
+    setSharedStatusChanging(true);
+    try {
+      const base = await saveSharedEditor();
+      if (!base) return false;
+      const canceled = await changeSharedPlan(base, 'plan.cancel', { cancellationReason: reason });
+      openSharedPlanEditor(canceled);
+      return true;
+    } catch (error) {
+      setSharedEditorConflict(compactError(error));
+      return false;
+    } finally {
+      sharedStatusChangingRef.current = false;
+      setSharedStatusChanging(false);
+    }
+  };
+
   const importGoogleMapsRoute = async () => {
     const pastedUrl = routeImportUrl.trim();
     if (!pastedUrl) {
@@ -7274,7 +7304,7 @@ function NomNomGoApp() {
     const signature = savedPlanContentSignature(saved);
     await saveSavedPlans((current) => [
       saved,
-      ...current.filter((item) => item.source !== 'saved' || (item.outingKey !== saved.outingKey && savedPlanContentSignature(item) !== signature)),
+      ...current.filter((item) => item.source !== 'saved' || (savedOutingKey(item) !== savedOutingKey(saved) && savedPlanContentSignature(item) !== signature)),
     ]);
     setPlan((prev) => ({
       ...prev,
@@ -7345,11 +7375,11 @@ function NomNomGoApp() {
     } else if (saved.routeOriginLabel) {
       setRouteOriginOverride(saved.routeOriginLabel === 'Current location' ? '' : saved.routeOriginLabel);
     }
-    const restoredKey = saved.outingKey || saved.id;
+    const restoredKey = savedOutingKey(saved);
     void saveActiveBetaPlan(betaPlansRef.current.some(record => record.id === restoredKey) ? restoredKey : null);
     setPlan({
       stops: loadedStops,
-      sharedPlanId: saved.outingKey || saved.id, starter: saved.starter,
+      sharedPlanId: restoredKey, starter: saved.starter,
       title: saved.title,
       sourceUrl: saved.sourceUrl,
       routeProvider: saved.routeProvider,
@@ -7776,6 +7806,7 @@ function NomNomGoApp() {
   };
 
   const addActiveBetaPlanToCalendar = async () => {
+    if (sharedEditorCanceled) return;
     try {
       const record = sharedEditor ? {...betaPlanRecordFromCurrentState(), id:sharedEditor.id} : await ensureActiveBetaPlanRecord();
       const shareUrl = sharedEditor ? sharedPlanUrl(sharedEditor.id) : getAlphaAccount() ? undefined : betaPlanShareUrl(record);
@@ -8432,7 +8463,8 @@ function NomNomGoApp() {
         title={plan.title ?? planTitle} dateLabel={planDateRangeLabel(activePlanDateRange.start, activePlanDateRange.end)}
         timeLabel={firstStop ? `${planStartTimeLabel} – ${planFinishTimeLabel}` : activePlanTimeWindow || 'Time to be decided'} locationLabel={planLocation}
         stopCount={plan.stops.length} locked={plan.status === 'locked'} participants={sharedEditor?.participants}
-        statusLabel={sharedEditorReadOnly ? 'Organizer edits' : sharedEditorDirty ? 'Unsaved changes' : undefined}
+        canceled={sharedEditorCanceled} cancellationReason={sharedEditor?.cancellationReason}
+        statusLabel={sharedEditorReadOnly && !sharedEditorCanceled ? 'Organizer edits' : sharedEditorDirty ? 'Unsaved changes' : undefined}
         onTitleChange={!isPlanLocked ? renamePlan : undefined} disabled={sharedEditorSaving || sharedStatusChanging}
         onBack={() => handleMainNavigation('plans')} onPlan={() => {}} onFriends={() => { void openCurrentSharedPlan(); }} /> : null}
       {!showPlanWorkspace ? <AppHeader
@@ -9308,7 +9340,7 @@ function NomNomGoApp() {
                 <View style={styles.itineraryEmptyState}>
                   <Ionicons name="list-outline" size={iconSizes.lg} color={colors.textTertiary} />
                   <Text style={styles.itineraryEmptyTitle}>No stops yet</Text>
-                  <Text style={styles.itineraryEmptyCopy}>{sharedEditorReadOnly ? 'Suggest a stop in Friends for the organizer to add.' : 'Add food, an activity, dessert, or an idea. New stops go to the end.'}</Text>
+                  <Text style={styles.itineraryEmptyCopy}>{sharedEditorCanceled ? 'This outing had no stops.' : sharedEditorReadOnly ? 'Suggest a stop in Friends for the organizer to add.' : 'Add food, an activity, dessert, or an idea. New stops go to the end.'}</Text>
                 </View>
               )}
             </View>
@@ -9509,10 +9541,15 @@ function NomNomGoApp() {
 
                 </View>
 
-                {getAlphaAccount() && (sharedEditor || plan.sharedPlanId || plan.savedPlanId) ? <OutingFeedback
+                {!sharedEditorCanceled && getAlphaAccount() && (sharedEditor || plan.sharedPlanId || plan.savedPlanId) ? <OutingFeedback
                   key={sharedEditor?.id || plan.sharedPlanId || plan.savedPlanId} sharedId={sharedEditor?.id} sourceKey={plan.sharedPlanId || plan.savedPlanId}
+                  onCompleted={sharedEditor ? () => setSharedEditor(current => current?.id === sharedEditor.id ? { ...current, outingCompleted: true } : current) : undefined}
                   onFavorite={raw=>setMemory({...INITIAL_MEMORY,...JSON.parse(raw)})} /> : null}
-                <View style={styles.itineraryFooterActions}>
+                {sharedEditor && !sharedEditorReadOnly && !sharedEditor.outingCompleted ? (
+                  <PlanCancellationControl key={sharedEditor.id} planTitle={sharedEditor.title} revision={sharedEditor.revision}
+                    disabled={sharedEditorSaving || sharedStatusChanging} onConfirm={cancelSharedOuting} />
+                ) : null}
+                {!sharedEditorCanceled ? <View style={styles.itineraryFooterActions}>
                   <TouchableOpacity
                     activeOpacity={0.72}
                     accessibilityLabel="Invite people"
@@ -9547,9 +9584,9 @@ function NomNomGoApp() {
                     <Text style={styles.itineraryPrimaryActionText}>{isPlanLocked ? 'Unlock / Edit' : 'Lock plan'}</Text>
                     <Ionicons name={isPlanLocked ? "lock-open-outline" : "lock-closed-outline"} size={iconSizes.sm} color={colors.textInverse} />
                   </TouchableOpacity> : null}
-                </View>
+                </View> : null}
 
-                {planPeopleOpen ? (
+                {planPeopleOpen && !sharedEditorCanceled ? (
                   <View style={styles.itineraryInvitePanel}>
                     <Text style={styles.itineraryCandidateHeading}>Invite people</Text>
                     <View style={styles.quickShareUserList}>
@@ -9600,7 +9637,7 @@ function NomNomGoApp() {
                     <Ionicons name="trash-outline" size={iconSizes.xs} color={colors.textTertiary} />
                     <Text style={styles.itineraryUtilityText}>Clear plan</Text>
                   </TouchableOpacity> : null}
-                  <TouchableOpacity accessibilityLabel="Add to Calendar" accessibilityRole="button" onPress={addActiveBetaPlanToCalendar} style={styles.itineraryUtilityButton}><Ionicons name="calendar-outline" size={iconSizes.xs} color={colors.textSecondary} /><Text style={styles.itineraryUtilityText}>Calendar</Text></TouchableOpacity>
+                  {!sharedEditorCanceled ? <TouchableOpacity accessibilityLabel="Add to Calendar" accessibilityRole="button" onPress={addActiveBetaPlanToCalendar} style={styles.itineraryUtilityButton}><Ionicons name="calendar-outline" size={iconSizes.xs} color={colors.textSecondary} /><Text style={styles.itineraryUtilityText}>Calendar</Text></TouchableOpacity> : null}
                   <TouchableOpacity accessibilityLabel="View larger plan" accessibilityRole="button" onPress={() => setPlanPreviewOpen(true)} style={styles.itineraryUtilityButton}><Ionicons name="expand-outline" size={iconSizes.xs} color={colors.textSecondary} /><Text style={styles.itineraryUtilityText}>Overview</Text></TouchableOpacity>
                 </View>
               </>
@@ -10607,13 +10644,16 @@ function NomNomGoApp() {
               <Text style={[styles.planPreviewTitle, isDarkMode && styles.darkText]} numberOfLines={2}>
                 {planTitle}
               </Text>
+              {sharedEditorCanceled ? <Text style={[styles.planPreviewMeta, isDarkMode && styles.darkMutedText]}>
+                {sharedEditor.cancellationReason ? `Canceled · ${sharedEditor.cancellationReason}` : 'Canceled'}
+              </Text> : null}
               <View style={styles.planPreviewMetaRow}>
                 <Text style={[styles.planPreviewMeta, styles.planPreviewMetaPrimary, isDarkMode && styles.darkMutedText]} numberOfLines={2}>
                   {activePlanDateTimeLabel}
                 </Text>
                 <Text style={[styles.planPreviewMeta, styles.planPreviewMetaCount, isDarkMode && styles.darkMutedText]}>{plan.stops.length} stops</Text>
               </View>
-              {leaveForFirstStopText ? (
+              {!sharedEditorCanceled && leaveForFirstStopText ? (
                 <Text style={styles.shareLeaveTime}>{leaveForFirstStopText}</Text>
               ) : null}
               {planInvitees.length ? (

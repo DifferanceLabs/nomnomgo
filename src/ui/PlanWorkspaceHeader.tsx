@@ -8,7 +8,7 @@ import { type NomNomGoTheme } from './theme';
 type HeaderProps = {
   section: 'plan' | 'friends'; count?: number; disabled?: boolean;
   title: string; dateLabel: string; timeLabel?: string; locationLabel: string;
-  stopCount: number; locked: boolean; statusLabel?: string;
+  stopCount: number; locked: boolean; canceled?: boolean; cancellationReason?: string | null; statusLabel?: string;
   participants?: { rsvp?: string | null }[];
   onTitleChange?: (title: string) => void;
   onBack: () => void; onPlan: () => void; onFriends: () => void;
@@ -16,10 +16,11 @@ type HeaderProps = {
 
 // Identity and context belong to the plan; only the content below its tabs changes.
 export function PlanWorkspaceHeader({ section, count, disabled, title, dateLabel, timeLabel,
-  locationLabel, stopCount, locked, statusLabel, participants, onTitleChange, onBack, onPlan, onFriends }: HeaderProps) {
+  locationLabel, stopCount, locked, canceled = false, cancellationReason, statusLabel, participants, onTitleChange, onBack, onPlan, onFriends }: HeaderProps) {
   const { theme: { colors } } = useTheme();
   const styles = useThemedStyles(createStyles);
   const [editingTitle, setEditingTitle] = useState(false);
+  const canRename = !locked && !canceled && onTitleChange;
   return <View style={styles.header} testID="plan-workspace-header">
     <View style={styles.navigation}>
     <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back to plans" disabled={disabled}
@@ -27,13 +28,13 @@ export function PlanWorkspaceHeader({ section, count, disabled, title, dateLabel
       <Ionicons name="chevron-back" size={18} color={colors.textSecondary} />
       <Text style={styles.backText}>All plans</Text>
     </TouchableOpacity>
-    {onTitleChange && !locked ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Edit plan name"
+    {canRename ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Edit plan name"
       disabled={disabled} onPress={() => setEditingTitle(true)} style={styles.edit}>
       <Ionicons name="create-outline" size={19} color={colors.textSecondary} />
     </TouchableOpacity> : null}
     </View>
     <View style={styles.titleRow}>
-      {editingTitle && onTitleChange && !locked ? <TextInput accessibilityLabel="Plan name" value={title}
+      {editingTitle && canRename ? <TextInput accessibilityLabel="Plan name" value={title}
         onChangeText={onTitleChange} editable={!disabled} placeholder="Plan title" placeholderTextColor={colors.textTertiary}
         autoFocus selectTextOnFocus maxLength={160} returnKeyType="done" onSubmitEditing={() => setEditingTitle(false)} onBlur={() => setEditingTitle(false)}
         style={[styles.title, styles.titleInput]} />
@@ -47,10 +48,11 @@ export function PlanWorkspaceHeader({ section, count, disabled, title, dateLabel
       <View style={styles.detail}><Ionicons name="location-outline" size={16} color={colors.textSecondary} /><Text style={styles.detailText}>{locationLabel}</Text></View>
       <View style={styles.status}>
         <Text style={styles.statusText}>{stopCount} {stopCount === 1 ? 'stop' : 'stops'}</Text>
-        <View style={styles.detail}><Ionicons name={locked ? 'lock-closed-outline' : 'create-outline'} size={14} color={colors.textTertiary} /><Text style={styles.statusText}>{locked ? 'Locked' : 'Planning'}</Text></View>
+        <View style={styles.detail}><Ionicons name={canceled ? 'close-circle-outline' : locked ? 'lock-closed-outline' : 'create-outline'} size={14} color={colors.textTertiary} /><Text accessibilityLiveRegion="polite" style={styles.statusText}>{canceled ? 'Canceled' : locked ? 'Locked' : 'Planning'}</Text></View>
         {statusLabel ? <Text accessibilityLiveRegion="polite" style={styles.statusText}>{statusLabel}</Text> : null}
         <RsvpSummary participants={participants} />
       </View>
+      {canceled && cancellationReason ? <Text style={styles.detailText}>Reason: {cancellationReason}</Text> : null}
     </View>
     <View style={styles.tabs} accessibilityRole="tablist" accessibilityLabel="Plan sections">
       {(['plan', 'friends'] as const).map((tab) => <TouchableOpacity key={tab}

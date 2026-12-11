@@ -1,5 +1,28 @@
 export type ItineraryStopKind = 'food' | 'activity' | 'dessert' | 'idea';
 
+type SavedSnapshot = {
+  id: string;
+  outingKey?: string;
+  source: 'saved' | 'shared';
+  status?: 'draft' | 'locked';
+};
+
+export function savedOutingKey(snapshot: Pick<SavedSnapshot, 'outingKey' | 'id'>): string {
+  return snapshot.outingKey || snapshot.id;
+}
+
+export function isPersonalPlanSaved<T extends SavedSnapshot>(
+  snapshots: readonly T[],
+  active: { savedPlanId?: string; status?: 'draft' | 'locked' },
+  contentMatches: (snapshot: T) => boolean,
+): boolean {
+  return snapshots.some((snapshot) =>
+    snapshot.source === 'saved' &&
+    (snapshot.status ?? 'draft') === (active.status ?? 'draft') &&
+    (snapshot.id === active.savedPlanId || contentMatches(snapshot)),
+  );
+}
+
 export const DURATION_STEP_MINUTES = 15;
 export const MIN_STOP_DURATION_MINUTES = 15;
 

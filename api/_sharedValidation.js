@@ -1,5 +1,5 @@
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const OWNER_ACTIONS = new Set(['plan.update', 'plan.lock', 'plan.reopen', 'plan.pick', 'plan.removeStop', 'plan.moveStop', 'plan.removeMember']);
+const OWNER_ACTIONS = new Set(['plan.update', 'plan.lock', 'plan.reopen', 'plan.cancel', 'plan.pick', 'plan.removeStop', 'plan.moveStop', 'plan.removeMember']);
 const ACTIONS = new Set(['plan.list', 'plan.get', 'plan.create', 'plan.invite', 'plan.rsvp', 'plan.suggest', 'plan.vote', 'plan.metrics', ...OWNER_ACTIONS]);
 function need(condition, message = 'Invalid plan request.') { if (!condition) throw new Error(message); }
 function text(value, max, optional = false) {
@@ -68,6 +68,12 @@ function sharedData(action, body) {
   if (OWNER_ACTIONS.has(action)) {
     need(Number.isSafeInteger(body.revision) && body.revision > 0);
     data.revision = body.revision;
+  }
+  if (action === 'plan.cancel' && body.cancellationReason !== undefined) {
+    need(typeof body.cancellationReason === 'string', 'Enter a cancellation reason as text.');
+    const reason = body.cancellationReason.trim();
+    need(Array.from(reason).length <= 300, 'Keep the cancellation reason to 300 characters.');
+    if (reason) data.cancellationReason = reason;
   }
   if (['plan.invite', 'plan.removeMember'].includes(action)) data.email = email(body.email);
   if (action === 'plan.rsvp') { need(['going', 'maybe', 'cant_make_it'].includes(body.rsvp)); data.rsvp = body.rsvp; }

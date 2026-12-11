@@ -266,6 +266,7 @@ export function ActionButton({
 
 export type ChipProps = {
   label: string;
+  accessibilityRole?: 'button' | 'radio';
   selected?: boolean;
   tone?: SemanticTone;
   leading?: ReactNode;
@@ -280,6 +281,7 @@ export type ChipProps = {
 
 export function Chip({
   label,
+  accessibilityRole = 'button',
   selected = false,
   tone = 'neutral',
   leading,
@@ -306,7 +308,7 @@ export function Chip({
         ]}
         numberOfLines={1}
       >
-        {label}
+        {accessibilityRole === 'radio' && selected ? '✓ ' : ''}{label}
       </Text>
       {trailing}
     </>
@@ -329,9 +331,10 @@ export function Chip({
       onPress={() => runPress(onPress)}
       activeOpacity={0.78}
       disabled={disabled}
-      accessibilityRole="button"
+      accessibilityRole={accessibilityRole}
       accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ selected, disabled }}
+      accessibilityState={accessibilityRole === 'radio' ? { checked: selected, disabled } : { selected, disabled }}
+      aria-checked={accessibilityRole === 'radio' ? selected : undefined}
       testID={testID}
     >
       {chipContent}

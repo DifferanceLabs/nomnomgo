@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test, before, after } = require('node:test');
-const { readFileSync } = require('node:fs');
+const { readFileSync, readdirSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { PGlite } = require('@electric-sql/pglite');
 const auth = require('../api/_alphaAuth');
@@ -35,7 +35,9 @@ before(async () => {
     insert into public.users values ('owner@example.com'),('outsider@example.com');
     insert into public.app_grants values ('owner@example.com','nomnomgo','member',null),('outsider@example.com','nomnomgo','member',null);
     grant select, insert on public.users, public.app_grants to service_role; grant select on public.apps to service_role;`);
-  for (const file of ['001_real_user_alpha.sql', '002_shared_alpha_plans.sql', '003_invitation_friendships.sql']) await db.exec(readFileSync(`supabase/migrations/${file}`, 'utf8'));
+  for (const file of readdirSync('supabase/migrations').filter(file => file.endsWith('.sql')).sort()) {
+    await db.exec(readFileSync(`supabase/migrations/${file}`, 'utf8'));
+  }
   process.env.DL_APP_LAUNCH_SECRET = secret;
   process.env.SUPABASE_URL = 'https://local-test.example.invalid';
   process.env.SUPABASE_SERVICE_ROLE_KEY = 'local-test-key';
@@ -45,14 +47,16 @@ before(async () => {
       const query = new URL(url).searchParams;
       const email = query.get('email').slice(3);
       const ids = query.get('plan_id').slice(4, -1).split(',');
-      const rows = (await db.query(`select m.plan_id, jsonb_build_object('revision',p.revision,'participants',
+      const rows = (await db.query(`select m.plan_id, jsonb_build_object('revision',p.revision,'status',p.status,'cancellation_reason',p.cancellation_reason,'participants',
         (select jsonb_agg(jsonb_build_object('account_id',other.account_id,'email',other.email,'rsvp',other.rsvp,'joined_at',other.joined_at)) from public.nng_shared_members other where other.plan_id=p.id)) as plan
         from public.nng_shared_members m join public.nng_shared_plans p on p.id=m.plan_id where m.email=$1 and m.plan_id=any($2::uuid[])`, [email, ids])).rows;
       return {ok:true,json:async()=>rows};
     }
     const args = JSON.parse(options.body);
     try {
-      const result = await rpc(url.endsWith('/nng_shared') ? 'nng_shared' : 'nng_alpha', args.p_email, args.p_action, args.p_data, args.p_admin);
+      const handlerName = new URL(url).pathname.split('/').at(-1);
+      assert.ok(['nng_shared', 'nng_learning', 'nng_alpha'].includes(handlerName));
+      const result = await rpc(handlerName, args.p_email, args.p_action, args.p_data, args.p_admin);
       return { ok: true, json: async () => result };
     } catch (error) { errors.push(error.message); throw error; }
   };
@@ -217,4 +221,90 @@ test('full itinerary saves preserve IDs and shared membership, reject stale edit
   assert.equal((await request('owner@example.com', 'plan.update', { ...save, revision: shared.revision, details: { ...edit, stops: [edit.stops[0], edit.stops[0]] } })).statusCode, 400);
   shared = (await ok('owner@example.com', 'plan.lock', { planId: shared.id, revision: shared.revision })).plan;
   assert.equal((await request('owner@example.com', 'plan.update', { ...save, revision: shared.revision })).statusCode, 409);
+});
+
+test('only the organizer cancels a current revision; readers retain the plan, participants, votes and RSVP', async () => {
+  const owner = 'cancel-owner@example.com', member = 'cancel-member@example.com';
+  const unrelated = 'cancel-unrelated@example.com';
+  for (const email of [owner, member, unrelated]) {
+    await db.query('insert into users(email) values($1)', [email]);
+    await db.query("insert into app_grants values($1,'nomnomgo','member',null)", [email]);
+    await ok(email);
+  }
+  const sourceKey = 'outing-with-rsvp';
+  const shared = (await ok(owner, 'plan.create', { sourceKey, details })).plan;
+  const planId = shared.id;
+  await ok(owner, 'plan.invite', { planId, email: member });
+  await ok(member, 'plan.get', { planId });
+  await ok(member, 'plan.rsvp', { planId, rsvp: 'going' });
+  const suggestionId = randomUUID();
+  await ok(member, 'plan.suggest', { planId, suggestionId, slot: 'food', place: { title: 'Lunch', provider:'manual' } });
+  await ok(member, 'plan.vote', { planId, suggestionId, voted: true });
+  const ranked = (await ok(owner, 'plan.get', { planId })).plan;
+  const picked = (await ok(owner, 'plan.pick', { planId, suggestionId, revision: ranked.revision })).plan;
+  const locked = (await ok(owner, 'plan.lock', { planId, revision: picked.revision })).plan;
+  const command = { planId, revision: locked.revision, cancellationReason: '  Weather changed  ' };
+  assert.equal((await request(member, 'plan.cancel', command)).statusCode, 403);
+  assert.equal((await request(unrelated, 'plan.cancel', command)).statusCode, 404);
+  assert.equal((await request(owner, 'plan.cancel', { ...command, revision: picked.revision })).statusCode, 409);
+  assert.equal((await request(owner, 'plan.cancel', { ...command, revision: undefined })).statusCode, 400);
+  assert.equal((await request(owner, 'plan.cancel', { ...command, cancellationReason: 'x'.repeat(301) })).statusCode, 400);
+  const signals = async () => (await db.query(`select count(*) as total from nng_learning_events e
+    join nng_outings o on o.id=e.outing_id where o.shared_id=$1`, [planId])).rows[0].total;
+  const before = await signals();
+  const canceled = (await ok(owner, 'plan.cancel', command)).plan;
+  assert.equal(canceled.status, 'canceled');
+  assert.equal(canceled.cancellationReason, 'Weather changed');
+  assert.equal(canceled.revision, locked.revision + 1);
+  assert.deepEqual(canceled.participants, locked.participants);
+  assert.deepEqual(canceled.suggestions, locked.suggestions);
+  assert.deepEqual(canceled.stops, locked.stops);
+  assert.deepEqual((await ok(owner, 'plan.cancel', command)).plan, canceled);
+  assert.equal((await request(owner, 'plan.cancel', { ...command, cancellationReason: 'Different reason' })).statusCode, 409);
+  assert.equal((await request(member, 'plan.cancel', command)).statusCode, 403);
+  assert.deepEqual((await ok(member, 'plan.get', { planId })).plan, canceled);
+  const summary = (await ok(member, 'plan.list')).plans.find(row => row.id === planId);
+  assert.equal(summary.status, 'canceled');
+  assert.equal(summary.cancellationReason, 'Weather changed');
+  assert.deepEqual(summary.participants, canceled.participants);
+  const terminal = {planId, revision:canceled.revision};
+  for (const [action, data] of [
+    ['plan.reopen', terminal], ['plan.lock', terminal], ['plan.update', {...terminal, details}],
+    ['plan.invite', {planId,email:'extra@example.com'}], ['plan.rsvp', {planId,rsvp:'maybe'}],
+    ['plan.vote', {planId,suggestionId,voted:false}], ['plan.removeMember', {...terminal,email:member}],
+    ['plan.suggest', {planId,suggestionId:randomUUID(),slot:'food',place:{provider:'manual',title:'Dinner'}}],
+    ['plan.pick', {...terminal,suggestionId}], ['plan.removeStop', {...terminal,stopId:suggestionId}],
+    ['plan.moveStop', {...terminal,stopId:suggestionId,direction:1}],
+  ]) assert.equal((await request(owner, action, data)).statusCode, 409, action);
+  for (const ref of [{sharedId:planId}, {sourceKey}]) {
+    const outing = await ok(owner, 'learn.outing', ref);
+    assert.equal(outing.completed, false);
+    assert.equal(outing.canceled, true);
+    assert.equal((await request(owner, 'learn.complete', ref)).statusCode, 409);
+    assert.equal((await request(owner, 'learn.feedback', {...ref,value:'more'})).statusCode, 409);
+  }
+  assert.equal(await signals(), before);
+  const audit = await db.query("select count(*)::int as count from nng_shared_events where plan_id=$1 and kind='plan.cancel'", [planId]);
+  assert.equal(audit.rows[0].count, 1);
+});
+
+test('planning can be canceled without a reason; completion and cancellation cannot both succeed', async () => {
+  const owner = 'owner@example.com';
+  const active = (await ok(owner, 'plan.create', { sourceKey:'no-reason', details })).plan;
+  const canceled = (await ok(owner, 'plan.cancel', { planId:active.id, revision:active.revision })).plan;
+  assert.equal(canceled.status, 'canceled');
+  assert.equal(canceled.cancellationReason, null);
+  const finished = (await ok(owner, 'plan.create', { sourceKey:'completed-before-cancel', details })).plan;
+  assert.equal((await ok(owner, 'learn.complete', {sourceKey:'completed-before-cancel'})).completed, true);
+  const reloaded = (await ok(owner, 'plan.get', {planId:finished.id})).plan;
+  assert.equal(reloaded.outingCompleted, true);
+  assert.equal((await request(owner, 'plan.cancel', {planId:finished.id,revision:reloaded.revision})).statusCode, 409);
+  const pending = (await ok(owner, 'plan.create', { sourceKey:'simultaneous-terminal-actions', details })).plan;
+  const result = await Promise.all([
+    request(owner, 'learn.complete', {sharedId:pending.id}),
+    request(owner, 'plan.cancel', {planId:pending.id, revision:pending.revision}),
+  ]);
+  assert.deepEqual(result.map(r=>r.statusCode).sort(), [200,409]);
+  const persisted = (await ok(owner, 'plan.get', {planId:pending.id})).plan;
+  assert.notEqual(persisted.status==='canceled', persisted.outingCompleted);
 });

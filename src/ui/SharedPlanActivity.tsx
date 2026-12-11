@@ -8,6 +8,7 @@ import { listSharedPlans, planDateRangeLabel, type SharedPlanSummary } from '../
 import { dismissHomePlan, loadHomePlanDismissals, upcomingHomePlans, type HomePlanDismissals } from '../data/homePlans';
 import { radii, spacing, typography, type NomNomGoTheme } from './theme';
 import { ActionButton } from './primitives';
+import { planStatusLabel } from '../domain/plan';
 
 export function SharedPlanActivity({ onOpenPlan }: { onOpenPlan: (id?: string) => void }) {
   const { theme: { colors } } = useTheme();
@@ -66,9 +67,10 @@ export function SharedPlanActivity({ onOpenPlan }: { onOpenPlan: (id?: string) =
         <Text style={styles.planTitle}>{plan.title}</Text>
         <Text style={styles.hint}>{plan.locationLabel || 'Location to be decided'}</Text>
         <View style={styles.metadata}>
-          <Text style={styles.status}>{plan.status === 'locked' ? 'Confirmed' : 'Planning'}</Text>
-          {plan.participants?.length ? <Text style={styles.hint}>{plan.participants.filter((member) => member.rsvp === 'going').length} going</Text> : null}
+          <Text style={styles.status}>{plan.status === 'locked' ? 'Confirmed' : planStatusLabel(plan.status)}</Text>
+          {plan.status !== 'canceled' && plan.participants?.length ? <Text style={styles.hint}>{plan.participants.filter((member) => member.rsvp === 'going').length} going</Text> : null}
         </View>
+        {plan.status === 'canceled' && plan.cancellationReason ? <Text style={styles.hint}>Reason: {plan.cancellationReason}</Text> : null}
       </TouchableOpacity>
       <TouchableOpacity style={styles.dismiss} accessibilityRole="button" accessibilityLabel={`Dismiss ${plan.title} from Home`} accessibilityHint="Still available in Plans. Major updates can bring this card back." disabled={saving} onPress={() => { void dismiss(plan); }}>
         <Ionicons name="close" size={20} color={colors.textSecondary} />

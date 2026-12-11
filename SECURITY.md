@@ -2,6 +2,14 @@
 
 Production is maintained through reviewed source changes and verified deployments.
 
+## December 11, 2026 Expo archive dependency
+
+Expo SDK 54 uses a writable stream to extract project templates and a file path to extract downloaded archives. The release keeps both CLI operations on upstream `tar` 8.1.7. The lockfile also updates `cross-spawn` to 7.1.1 and the affected `ws` branches to 6.2.7 and 8.23.0. When updating Expo CLI, check its extraction calls and remove the compatibility package once the CLI supports the upstream API directly.
+
+The December 11 locked dependency audit reported zero critical, zero high and 41 moderate package findings.
+
+## Maintenance practices
+
 - Dependabot proposes weekly npm patch releases and GitHub Actions updates. Routine npm minor/major upgrades, including TypeScript and the coupled Expo/React/React Native stack, require a deliberate compatibility review. The npm `allow.update-types` restriction applies only to routine version updates; security updates remain eligible regardless of SemVer level. Expo's compatibility check and the release tests still apply to every proposed change.
 - The Security workflow scans pull requests, main-branch pushes and daily schedules. High or critical dependency findings fail visibly; known findings are not silently ignored.
 - Secret scanning uses redacted output. Never publish a detected credential in an issue, log, pull request or report.

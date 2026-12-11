@@ -1,5 +1,9 @@
 export type PlanIntent = 'food' | 'activity' | 'both';
-export type PlanStatus = 'planning' | 'locked';
+export type PlanStatus = 'planning' | 'locked' | 'canceled';
+
+export function planStatusLabel(status: PlanStatus) {
+  return { planning: 'Planning', locked: 'Locked', canceled: 'Canceled' }[status];
+}
 export type PlanSlot = 'food' | 'activity';
 export type ParticipantRole = 'owner' | 'participant';
 export type RsvpStatus = 'going' | 'maybe' | 'cant_make_it';
@@ -57,6 +61,7 @@ export type Plan = {
   title: string;
   intent: PlanIntent;
   status: PlanStatus;
+  cancellationReason?: string | null;
   locationLabel: string;
   dateStart: string;
   dateEnd: string;

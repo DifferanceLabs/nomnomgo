@@ -87,7 +87,7 @@ export default {
   removeItem: (key: string) => write(key, null),
 };
 
-type FeedbackState = { completed:boolean; owner:boolean; feedback:'more'|'different'|null;
+type FeedbackState = { completed:boolean; canceled?:boolean; owner:boolean; feedback:'more'|'different'|null;
   stops:{id:string;title:string;favorite:boolean}[]; memory?:Entry|null };
 
 // Serialize favorite feedback with the same versioned account storage queue.

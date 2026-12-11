@@ -14,6 +14,8 @@ import { ShareMessage } from './ShareMessage';
 import { FriendsPanel } from './FriendsPanel';
 import { PlanWorkspaceHeader } from './PlanWorkspaceHeader';
 import { planLocationLabel } from '../domain/planLocation';
+import { planStatusLabel } from '../domain/plan';
+import { PlanCancellationControl } from './PlanCancellationControl';
 
 const today = () => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; };
 const emptyDraft = (): SharedPlanDraft => ({ title: '', intent: 'both', locationLabel: '', dateStart: today(), dateEnd: today(), timeWindow: '', stops: [] });
@@ -54,6 +56,8 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
   const suggestionKey = useRef(requestId());
   const owner = plan?.ownerId === account.id;
   const locked = plan?.status === 'locked';
+  const canceled = plan?.status === 'canceled';
+  const planning = plan?.status === 'planning';
   const schedule = plan ? sharedPlanSchedule(plan) : undefined;
   const filteredPlans = plans.filter((item) => `${item.title} ${item.locationLabel}`.toLowerCase().includes(search.trim().toLowerCase()));
   const planGroups = groupPlansByDate(filteredPlans);
@@ -85,6 +89,7 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
             const latest = newerSharedPlan(planRef.current, incoming);
             const changes = changedSharedRsvps(planRef.current, latest, account.id);
             planRef.current = latest; setPlan(latest);
+            if (latest.status === 'canceled') setEditing(false);
             if (changes.length) setNotice(`RSVP updated · ${changes.join(' · ')}`);
           }
         } else {
@@ -110,7 +115,7 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
   }, [selectedId, account.id]);
 
   const mutate = async (action: string, data: Record<string, unknown> = {}, base = plan) => {
-    if (!base || busyRef.current || syncError) return false;
+    if (!base || base.status === 'canceled' || planRef.current?.status === 'canceled' || busyRef.current || syncError) return false;
     busyRef.current = true; setBusy(true); setNotice('');
     try {
       const incoming = await changeSharedPlan(base, action, data);
@@ -176,8 +181,8 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
     <ScrollView contentContainerStyle={[styles.content, plan && !editing && styles.planContent]} keyboardShouldPersistTaps="handled">
       {plan && !editing ? <PlanWorkspaceHeader section={section === 'plan' ? 'plan' : 'friends'} count={plan.participants.length}
         title={plan.title} dateLabel={planDateRangeLabel(schedule!.dateStart, schedule!.dateEnd)} timeLabel={schedule!.timeLabel || 'Time to be decided'}
-        locationLabel={planLocationLabel(plan.stops.map((stop) => stop.place))} stopCount={plan.stops.length} locked={locked} participants={plan.participants}
-        statusLabel={!owner ? 'Organizer edits' : undefined} disabled={busy}
+        locationLabel={planLocationLabel(plan.stops.map((stop) => stop.place))} stopCount={plan.stops.length} locked={locked} canceled={canceled} cancellationReason={plan.cancellationReason} participants={plan.participants}
+        statusLabel={!owner && !canceled ? 'Organizer edits' : undefined} disabled={busy}
         onBack={() => navigate(() => openPlan(''))} onPlan={() => setSection('plan')} onFriends={() => setSection('people')} /> : null}
       {loading ? <ActivityIndicator color="#ff806f" /> : null}
       {syncError ? <><Text accessibilityRole="alert" style={styles.error}>{syncError}</Text><Button label="Retry connection" onPress={() => refreshRef.current()} disabled={busy} /></> : null}
@@ -194,7 +199,8 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
         {planGroups[group].map((item) => <TouchableOpacity key={item.id} style={styles.card} accessibilityRole="button" accessibilityLabel={`Open ${item.title}`} onPress={() => openPlan(item.id)}>
           <Text style={styles.title}>{item.title}</Text>
           <Text style={styles.copy}>{planDateRangeLabel(item.dateStart, item.dateEnd)}{item.timeWindow ? ` · ${item.timeWindow}` : ''}</Text>
-          <Text style={styles.muted}>{item.locationLabel} · {item.status === 'locked' ? 'Locked' : 'Planning'}</Text>
+          <Text style={styles.muted}>{item.locationLabel} · {planStatusLabel(item.status)}</Text>
+          {item.status === 'canceled' && item.cancellationReason ? <Text style={styles.copy}>Reason: {item.cancellationReason}</Text> : null}
           <View style={styles.row}><Text style={styles.muted}>You:</Text><RsvpBadge value={item.rsvp} /></View>
           <RsvpSummary participants={item.participants} />
         </TouchableOpacity>)}
@@ -218,15 +224,19 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
         </View>
       </View> : null}
 
+      {plan && !editing && owner && !canceled && !plan.outingCompleted && (section === 'people' || !onOpenEditor) ? <PlanCancellationControl
+        key={plan.id} planTitle={plan.title} revision={plan.revision} disabled={busy || !!syncError}
+        onConfirm={(cancellationReason, revision) => mutate('plan.cancel', { cancellationReason }, { ...plan, revision: revision ?? plan.revision })} /> : null}
       {plan && !editing && section === 'people' ? <>
         {section === 'people' ? <View style={styles.card}>
-          <Text style={styles.title}>Your RSVP</Text>
-          <RsvpControl value={plan.participants.find((p) => p.userId === account.id)?.rsvp || undefined} disabled={busy || !!syncError} onChange={async (rsvp) => { await mutate('plan.rsvp', { rsvp }); }} />
+          <Text style={styles.title}>{canceled ? 'Your previous RSVP' : 'Your RSVP'}</Text>
+          {canceled ? <RsvpBadge value={plan.participants.find((p) => p.userId === account.id)?.rsvp} /> :
+            <RsvpControl value={plan.participants.find((p) => p.userId === account.id)?.rsvp || undefined} disabled={busy || !!syncError} onChange={async (rsvp) => { await mutate('plan.rsvp', { rsvp }); }} />}
         </View> : null}
         {section === 'people' ? <>
         {onOpenFriends ? <Button label="Manage my friends" size="compact" onPress={() => navigate(onOpenFriends)} disabled={busy} /> : null}
-        <Button label={inviteOpen ? 'Done inviting' : 'Invite people'} tone="primary" onPress={() => setInviteOpen(!inviteOpen)} disabled={busy} />
-        {inviteOpen ? <View style={styles.card}>
+        {!canceled ? <Button label={inviteOpen ? 'Done inviting' : 'Invite people'} tone="primary" onPress={() => setInviteOpen(!inviteOpen)} disabled={busy} /> : null}
+        {!canceled && inviteOpen ? <View style={styles.card}>
           <Text style={styles.title}>Invite people</Text>
           <FriendsPanel onInvite={invite} excludedEmails={plan.participants.map((member) => member.displayName)} disabled={busy || !!syncError} />
           <Text style={styles.copy}>Or invite someone new using their Google email. First sign-in connects you as friends.</Text>
@@ -239,7 +249,7 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
           {plan.participants.map((person) => <View key={person.displayName} style={styles.person}>
             <Text style={styles.copy}>{person.displayName}{person.role === 'owner' ? ' · Organizer' : ''}</Text>
             <RsvpBadge value={person.rsvp} pendingLabel={person.joined ? 'Awaiting reply' : 'Invited'} />
-            {owner && person.role !== 'owner' ? removingMember === person.displayName ? <>
+            {owner && !canceled && person.role !== 'owner' ? removingMember === person.displayName ? <>
               <Text style={styles.copy}>Remove {person.displayName} from this plan?</Text>
               <View style={styles.row}><Button label="Keep person" size="compact" onPress={() => setRemovingMember('')} disabled={busy} /><Button label="Remove from plan" tone="danger" size="compact" disabled={busy || !!syncError} onPress={async () => { if (await mutate('plan.removeMember', { email: person.displayName })) setRemovingMember(''); }} /></View>
             </> : <Button label="Manage" accessibilityLabel={`Manage ${person.displayName}`} size="compact" disabled={busy || !!syncError} onPress={() => setRemovingMember(person.displayName)} /> : null}
@@ -247,19 +257,19 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
         </View>
         <View style={styles.card}>
           <Text style={styles.title}>Suggestions & votes</Text>
-          {!locked ? <>
+          {planning ? <>
             <TextInput accessibilityLabel="Suggest a place" placeholder="Place name or activity" placeholderTextColor={colors.textTertiary} style={styles.input} value={suggestion} onChangeText={(value) => { setSuggestion(value); suggestionKey.current = requestId(); }} editable={!busy} />
             <View style={styles.row}>
               <Button label="Food" accessibilityLabel="Food suggestion" size="compact" tone={slot === 'food' ? 'primary' : 'secondary'} onPress={() => setSlot('food')} />
               <Button label="Activity" accessibilityLabel="Activity suggestion" size="compact" tone={slot === 'activity' ? 'primary' : 'secondary'} onPress={() => setSlot('activity')} />
               <Button label="Suggest" accessibilityLabel="Add shared suggestion" size="compact" onPress={suggest} disabled={busy || !!syncError || !suggestion.trim()} />
             </View>
-          </> : <Text style={styles.muted}>The organizer can reopen the plan to continue suggestions and voting.</Text>}
+          </> : locked ? <Text style={styles.muted}>The organizer can reopen the plan to continue suggestions and voting.</Text> : null}
           {plan.suggestions.map((item) => {
             const voted = item.votes.some((vote) => vote.userId === account.id);
             return <View key={item.id} style={styles.person}>
               <Text style={styles.copy}>{item.place.title} · {item.votes.length} vote{item.votes.length === 1 ? '' : 's'}</Text>
-              {!locked ? <View style={styles.row}>
+              {planning ? <View style={styles.row}>
                 <Button label={voted ? '✓ Voted' : 'Vote'} accessibilityLabel={`${voted ? 'Remove vote for' : 'Vote for'} ${item.place.title}`} size="compact" disabled={busy || !!syncError} onPress={async () => { await mutate('plan.vote', { suggestionId: item.id, voted: !voted }); }} />
                 {owner ? <Button label={plan.stops.some((stop) => stop.id === item.id) ? 'Added to plan' : 'Add to plan'} accessibilityLabel={`Add ${item.place.title} to itinerary`} size="compact" disabled={busy || !!syncError || plan.stops.some((stop) => stop.id === item.id)} onPress={async () => { await mutate('plan.pick', { suggestionId: item.id }); }} /> : null}
               </View> : null}

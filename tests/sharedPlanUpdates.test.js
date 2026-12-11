@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const ts = require('typescript');
 function load(path, dependencies = {}) {
-  const compiled = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const compiled = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const context = { exports: {}, require: (name) => dependencies[name] || {}, setTimeout, clearTimeout };
   vm.runInNewContext(compiled, context);
   return context.exports;
@@ -104,6 +104,73 @@ test('reopening uses current state, is idempotent, and retries a racing RSVP onl
   assert.equal(writes,2);
   await client.changeSharedItinerary(base,'plan.reopen');
   assert.equal(writes,2);
+});
+
+test('a stale itinerary cannot be saved, locked, or reopened after cancellation', async () => {
+  const original = { id: 'plan', revision: 4, title: 'Park afternoon', status: 'locked', stops: [] };
+  const canceled = { ...original, revision: 5, status: 'canceled', cancellationReason: 'Park closed' };
+  const actions = [];
+  const client = load('src/data/sharedPlans.ts', { './accountStorage': { accountRequest: async (body) => {
+    actions.push(body.action);
+    return { plan: canceled };
+  } } });
+  for (const action of ['plan.update', 'plan.lock', 'plan.reopen']) {
+    await assert.rejects(client.changeSharedItinerary(original, action), (error) =>
+      error.status === 409 && error.latestPlan === canceled);
+  }
+  assert.deepEqual(actions, ['plan.get', 'plan.get', 'plan.get']);
+});
+
+test('completion on the same revision refreshes eligibility for cancellation', () => {
+  const current = { id: 'plan', status: 'planning', revision: 3, outingCompleted: false };
+  const completed = { ...current, outingCompleted: true };
+  assert.equal(updates.newerSharedPlan(current, completed), completed);
+  const canceled = { id: 'other-plan', revision: 8, status: 'canceled' };
+  assert.equal(updates.newerSharedPlan(canceled, { ...canceled, revision: 7, status: 'locked' }), canceled);
+});
+
+test('Friends preserves history and only offers cancellation to the organizer of an eligible outing', () => {
+  const React = require('react');
+  const native = require('react-native-web');
+  const { renderToStaticMarkup } = require('react-dom/server');
+  const theme = load('src/ui/theme.ts', { 'react-native': native });
+  const shared = {
+    react: React, 'react/jsx-runtime': require('react/jsx-runtime'), 'react-native': native,
+    'react-native-safe-area-context': { SafeAreaView: native.View }, '@expo/vector-icons/Ionicons': { default: () => null },
+    './ThemeProvider': { useTheme: () => ({ theme: theme.themes.light }), useThemedStyles: () => ({}) },
+    './theme': theme,
+    '../data/sharedPlans': updates, '../domain/plan': load('src/domain/plan.ts'),
+    '../domain/planLocation': { planLocationLabel },
+  };
+  shared['./primitives'] = load('src/ui/primitives.tsx', shared);
+  shared['./RsvpSummary'] = load('src/ui/RsvpSummary.tsx', shared);
+  shared['./PlanWorkspaceHeader'] = load('src/ui/PlanWorkspaceHeader.tsx', shared);
+  shared['./PlanCancellationControl'] = load('src/ui/PlanCancellationControl.tsx', shared);
+  let viewer = 'owner';
+  shared['../data/accountStorage'] = { getAlphaAccount: () => ({ id: viewer }) };
+  const { SharedPlansScreen } = load('src/ui/SharedPlansScreen.tsx', shared);
+  const plan = { id: 'shared', ownerId: 'owner', title: 'Museum visit', intent: 'activity', dateStart: '2026-12-12', dateEnd: '2026-12-12', timeWindow: 'Lunch',
+    revision: 2, stops: [], participants: [{ userId: 'owner', displayName: 'Organizer', role: 'owner', rsvp: 'going', joined: true },
+      { userId: 'member', displayName: 'Guest', role: 'participant', rsvp: 'maybe', joined: true }],
+    suggestions: [{ id: 'art', place: { title: 'Gallery' }, votes: [{ userId: 'member' }] }] };
+  const render = (fields) => renderToStaticMarkup(React.createElement(SharedPlansScreen, {
+    initialPlan: { ...plan, ...fields }, initialSection: 'people', onClose() {},
+  }));
+  for (const status of ['planning', 'locked']) {
+    viewer = 'owner';
+    assert.match(render({ status }), /Cancel outing/);
+    assert.doesNotMatch(render({ status, outingCompleted: true }), /Cancel outing/);
+    viewer = 'member';
+    assert.doesNotMatch(render({ status }), /Cancel outing/);
+  }
+  for (const id of ['owner', 'member']) {
+    viewer = id;
+    const page = render({ status: 'canceled', cancellationReason: 'Museum closed' });
+    for (const saved of ['Canceled', 'Museum closed', 'Your previous RSVP', 'Maybe', 'Gallery', '1 vote']) assert.ok(page.includes(saved), saved);
+    for (const action of ['Cancel outing', 'Confirm cancellation', 'Invite people', 'RSVP Going', 'Vote for Gallery', 'Add shared suggestion', 'Manage Guest']) {
+      assert.ok(!page.includes(action), action);
+    }
+  }
 });
 
 test('plan form rejects missing fields, impossible dates and reversed ranges before saving', () => {

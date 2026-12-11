@@ -32,7 +32,7 @@ async function accountRpc(args) {
   // scopes BOTH the outer membership and returned plan IDs to the verified actor.
   // Never fetch the member table globally with the service credential.
   const query = new URLSearchParams({
-    select: 'plan_id,plan:nng_shared_plans!inner(revision,status,details,participants:nng_shared_members(account_id,email,rsvp,joined_at))',
+    select: 'plan_id,plan:nng_shared_plans!inner(revision,status,cancellation_reason,details,participants:nng_shared_members(account_id,email,rsvp,joined_at))',
     email: `eq.${args.p_email}`,
     plan_id: `in.(${result.plans.map((plan) => plan.id).join(',')})`,
   });
@@ -54,6 +54,7 @@ async function accountRpc(args) {
     return { ...plan, title: details.title ?? plan.title, locationLabel: details.locationLabel ?? plan.locationLabel,
       dateStart: details.dateStart ?? plan.dateStart, dateEnd: details.dateEnd || details.dateStart || plan.dateStart,
       timeWindow: details.timeWindow, status: latest.status ?? plan.status,
+      cancellationReason: latest.cancellation_reason ?? plan.cancellationReason ?? null,
       homeUpdateKey: homePlanUpdateKey(details, latest.status ?? plan.status), revision: latest.revision, participants,
       rsvp: participants.find((member) => member.displayName === args.p_email)?.rsvp };
   });

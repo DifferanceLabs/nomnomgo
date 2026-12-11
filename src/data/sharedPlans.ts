@@ -2,9 +2,9 @@ import { accountRequest } from './accountStorage';
 import type { Plan, PlanParticipant, PlanStop } from '../domain/plan';
 import { inferItineraryStopKind, itineraryArrivalRange, scheduleFromFirstArrival } from '../domain/itinerary';
 
-export type SharedPlan = Omit<Plan, 'participants'> & { revision: number; participants: (PlanParticipant & { joined: boolean })[] };
+export type SharedPlan = Omit<Plan, 'participants'> & { revision: number; outingCompleted?: boolean; participants: (PlanParticipant & { joined: boolean })[] };
 export type SharedPlanDraft = Pick<Plan, 'title' | 'intent' | 'locationLabel' | 'dateStart' | 'dateEnd' | 'timeWindow' | 'stops'>;
-export type SharedPlanSummary = Pick<SharedPlan, 'id' | 'title' | 'status' | 'dateStart' | 'locationLabel' | 'ownerId'> & { dateEnd?: string; timeWindow?: string; rsvp?: string; revision?: number; homeUpdateKey?: string; participants?: SharedPlan['participants'] };
+export type SharedPlanSummary = Pick<SharedPlan, 'id' | 'title' | 'status' | 'cancellationReason' | 'dateStart' | 'locationLabel' | 'ownerId'> & { dateEnd?: string; timeWindow?: string; rsvp?: string; revision?: number; homeUpdateKey?: string; participants?: SharedPlan['participants'] };
 
 export function sharedPlanStopKind(plan: Pick<Plan, 'intent' | 'suggestions'>, stop: PlanStop) {
   if (stop.kind && stop.kind !== 'activity') return stop.kind;
@@ -87,6 +87,9 @@ export async function changeSharedPlan(plan: SharedPlan, action: string, data: R
 export async function changeSharedItinerary(plan: SharedPlan, action: 'plan.update' | 'plan.lock' | 'plan.reopen', data: Record<string, unknown> = {}) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const latest = await getSharedPlan(plan.id);
+    if (latest.status === 'canceled') {
+      throw Object.assign(new Error('The organizer canceled this outing.'), { status: 409, latestPlan: latest });
+    }
     if (action === 'plan.reopen' && latest.status === 'planning') return latest;
     if (action !== 'plan.reopen' && (sharedItinerarySignature(latest) !== sharedItinerarySignature(plan) || latest.status !== plan.status)) {
       throw Object.assign(new Error('The itinerary changed on another device. Review the latest plan before saving.'), { status: 409, latestPlan: latest });

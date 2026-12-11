@@ -1,0 +1,64 @@
+import { useRef, useState } from 'react';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActionButton } from './primitives';
+import { useTheme, useThemedStyles } from './ThemeProvider';
+import type { NomNomGoTheme } from './theme';
+
+type Props = {
+  planTitle: string;
+  revision?: number;
+  disabled?: boolean;
+  onConfirm: (reason: string, reviewedRevision?: number) => Promise<boolean>;
+};
+
+export function PlanCancellationControl({ planTitle, revision, disabled, onConfirm }: Props) {
+  const { theme: { colors } } = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const [review, setReview] = useState<{ revision?: number } | null>(null);
+  const [reason, setReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const inFlight = useRef(false);
+  const close = () => { setReason(''); setError(''); setReview(null); };
+
+  const confirm = async () => {
+    if (disabled || inFlight.current || !review || review.revision !== revision) return;
+    inFlight.current = true;
+    setError('');
+    setSubmitting(true);
+    try {
+      if (await onConfirm(reason.trim(), review.revision)) close();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not cancel this outing. Try again.');
+    } finally {
+      inFlight.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  if (!review) return <ActionButton label="Cancel outing" size="compact" disabled={disabled} onPress={() => setReview({ revision })} />;
+
+  return <View style={styles.panel}>
+    <Text accessibilityRole="header" style={styles.title}>Cancel {planTitle || 'this outing'} for everyone?</Text>
+    <Text style={styles.copy}>Everyone on the plan will see it as canceled. The itinerary and previous RSVPs will remain available.</Text>
+    <Text style={styles.copy}>Reason (optional, visible to everyone on the plan)</Text>
+    <TextInput accessibilityLabel="Cancellation reason" style={styles.input} value={reason} onChangeText={setReason}
+      maxLength={300} multiline editable={!disabled && !submitting} placeholder="Why did the outing fall through?" placeholderTextColor={colors.textTertiary} />
+    {error ? <Text accessibilityRole="alert" style={styles.copy}>{error}</Text> : null}
+    {review.revision !== revision ? <Text accessibilityRole="alert" style={styles.copy}>The plan changed. Review the updated outing before confirming.</Text> : null}
+    <View style={styles.actions}>
+      <ActionButton label="Keep outing" size="compact" disabled={submitting} onPress={close} />
+      {review.revision !== revision
+        ? <ActionButton label="Review updated outing" size="compact" disabled={disabled || submitting} onPress={() => setReview({ revision })} />
+        : <ActionButton label="Confirm cancellation" size="compact" tone="danger" loading={submitting} disabled={disabled} onPress={confirm} />}
+    </View>
+  </View>;
+}
+
+const createStyles = ({ colors }: NomNomGoTheme) => StyleSheet.create({
+  panel: { gap: 10, padding: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceRaised, borderRadius: 12 },
+  title: { color: colors.textPrimary, fontSize: 17, fontWeight: '700' },
+  copy: { color: colors.textSecondary, fontSize: 15, lineHeight: 21 },
+  input: { color: colors.textPrimary, backgroundColor: colors.surface, borderColor: colors.borderStrong, borderWidth: 1, borderRadius: 10, padding: 12, minHeight: 48 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+});
