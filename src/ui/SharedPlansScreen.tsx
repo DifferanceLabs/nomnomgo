@@ -216,8 +216,8 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
           <SharedPlanCardSchedule plan={item} style={styles.copy} />
           <Text style={styles.muted}>{item.locationLabel} · {planStatusLabel(item.status)}</Text>
           {item.status === 'canceled' && item.cancellationReason ? <Text style={styles.copy}>Reason: {item.cancellationReason}</Text> : null}
-          <View style={styles.row}><Text style={styles.muted}>You:</Text><RsvpBadge value={item.rsvp} /></View>
-          <RsvpSummary participants={item.participants} />
+          <View style={styles.row}><Text style={styles.muted}>You:</Text><RsvpBadge value={item.rsvp} appearance="text" /></View>
+          <RsvpSummary participants={item.participants} appearance="text" />
         </TouchableOpacity>)}
         </View>)}
       </> : null}
@@ -259,7 +259,7 @@ export function SharedPlansScreen({ initialPlan, initialPlanId, initialSection, 
           <Text style={styles.title}>People</Text>
           {plan.participants.map((person) => <View key={person.displayName} style={styles.person}>
             <Text style={styles.copy}>{person.displayName}{person.role === 'owner' ? ' · Organizer' : ''}</Text>
-            <RsvpBadge value={person.rsvp} pendingLabel={person.joined ? 'Awaiting reply' : 'Invited'} />
+            <RsvpBadge value={person.rsvp} pendingLabel={person.joined ? 'Awaiting reply' : 'Invited'} appearance="text" />
             {owner && locked && !!plan.lockedVersion && person.role !== 'owner' ?
               <Text style={styles.copy}>{itineraryAcknowledgmentLabel(plan.lockedVersion, person.seenVersion)}</Text> : null}
             {owner && !canceled && person.role !== 'owner' ? removingMember === person.displayName ? <>

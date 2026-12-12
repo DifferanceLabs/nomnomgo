@@ -51,7 +51,7 @@ export function PlanWorkspaceHeader({ section, count, disabled, title, dateLabel
         <Text style={styles.statusText}>{stopCount} {stopCount === 1 ? 'stop' : 'stops'}</Text>
         <View style={styles.detail}><Ionicons name={canceled ? 'close-circle-outline' : locked ? 'lock-closed-outline' : 'create-outline'} size={14} color={colors.textTertiary} /><Text accessibilityLiveRegion="polite" style={styles.statusText}>{canceled ? 'Canceled' : locked ? 'Locked' : 'Planning'}</Text></View>
         {statusLabel ? <Text accessibilityLiveRegion="polite" style={styles.statusText}>{statusLabel}</Text> : null}
-        <RsvpSummary participants={participants} />
+        <RsvpSummary participants={participants} appearance="text" />
       </View>
       {canceled && cancellationReason ? <Text style={styles.detailText}>Reason: {cancellationReason}</Text> : null}
     </View>

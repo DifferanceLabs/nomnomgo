@@ -41,14 +41,14 @@ export function LockedItineraryAcknowledgment({ plan, viewerId, disabled, onSave
   };
 
   return <View style={styles.panel}>
-    <Text accessibilityRole="header" style={styles.title}>Locked itinerary · Version {version}</Text>
+    <Text accessibilityRole="header" style={styles.title}>Locked itinerary<Text style={styles.metadata}> · Version {version}</Text></Text>
     {owner ? <>
-      <Text accessibilityLiveRegion="polite" style={styles.copy}>{invitees.length ? `${seen} of ${invitees.length} acknowledged this version` : 'No invitees yet'}</Text>
+      <Text accessibilityLiveRegion="polite" style={styles.metadata}>{invitees.length ? `${seen} of ${invitees.length} acknowledged this version` : 'No invitees yet'}</Text>
       {onViewPeople && invitees.length > 0 ? <ActionButton label="View acknowledgments in Friends" size="compact" tone="ghost" disabled={disabled} onPress={onViewPeople} /> : null}
-    </> : viewer.seenVersion === version ? <Text accessibilityLiveRegion="polite" style={styles.copy}>You’ve marked version {version} as seen.</Text> : <>
-      {viewer.seenVersion ? <Text style={styles.copy}>You last acknowledged version {viewer.seenVersion}.</Text> : null}
+    </> : viewer.seenVersion === version ? <Text accessibilityLiveRegion="polite" style={styles.metadata}>You’ve marked version {version} as seen.</Text> : <>
+      {viewer.seenVersion ? <Text style={styles.metadata}>You last acknowledged version {viewer.seenVersion}.</Text> : null}
       <Text style={styles.copy}>Let the organizer know you’ve reviewed this itinerary. Your RSVP stays the same.</Text>
-      <ActionButton label="Seen this version" size="compact" disabled={disabled} loading={saving} onPress={acknowledge} />
+      <ActionButton label="Seen this version" size="compact" tone="primary" disabled={disabled} loading={saving} onPress={acknowledge} />
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
     </>}
   </View>;
@@ -57,6 +57,7 @@ export function LockedItineraryAcknowledgment({ plan, viewerId, disabled, onSave
 const createStyles = ({ colors }: NomNomGoTheme) => StyleSheet.create({
   panel: { gap: 6, paddingVertical: 10, alignItems: 'flex-start' },
   title: { color: colors.textPrimary, fontSize: 15, fontWeight: '700' },
+  metadata: { color: colors.textSecondary, fontSize: 13, lineHeight: 20, fontWeight: '400' },
   copy: { color: colors.textSecondary, fontSize: 14, lineHeight: 20 },
   error: { color: colors.red, fontSize: 14, lineHeight: 20 },
 });

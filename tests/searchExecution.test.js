@@ -103,9 +103,35 @@ function appHandler(name, context, filename = 'App.tsx') {
   }
   visit(source);
   assert.ok(initializer, name);
-  const js = ts.transpileModule(`(${initializer.getText(source)})`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+  const js = ts.transpileModule(`(${initializer.getText(source)})`, {
+    fileName: filename,
+    compilerOptions: { target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
+  }).outputText;
   return vm.runInNewContext(js, context);
 }
+
+test('place details show category art without a photo and recover from a failed photo URI', () => {
+  let failedUri;
+  const hero = appHandler('PlaceDetailHero', {
+    React: require('react'), View: 'View', Image: 'Image', Text: 'Text', Ionicons: 'Ionicons',
+    useTheme: () => ({ theme: { colors: {} } }), createStyles: () => ({}), useThemedStyles: () => ({}),
+    useState: () => [failedUri, (uri) => { failedUri = uri; }],
+    cardImageUri: (card) => card.imageUrl,
+  });
+  const render = (card, resultMode = 'food') => hero({ card, resultMode }).props.children;
+  assert.equal(render({}).props.name, 'restaurant-outline');
+  assert.equal(render({}, 'activity').props.name, 'sparkles-outline');
+  assert.equal(render({ kind: 'event' }, 'activity').props.name, 'ticket-outline');
+
+  const cafe = { imageUrl: 'cafe-photo', photoAttribution: 'Cafe photographer' };
+  const [photo, credit] = render(cafe);
+  assert.equal(photo.props.source.uri, cafe.imageUrl);
+  assert.equal(photo.props.resizeMode, 'cover');
+  assert.ok(credit.props.children.includes(cafe.photoAttribution));
+  photo.props.onError();
+  assert.equal(render(cafe).props.name, 'restaurant-outline');
+  assert.equal(render({ ...cafe, imageUrl: 'replacement-photo' })[0].props.source.uri, 'replacement-photo');
+});
 
 test('venue cards describe the active action for discovery, planning and suggestions', () => {
   const defaults = { nowDiscovering: false, nowPlanCreating: false, planningSuggestionMode: false, isSuggested: false, isSelected: false };

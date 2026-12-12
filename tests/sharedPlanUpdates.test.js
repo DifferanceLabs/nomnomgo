@@ -204,6 +204,8 @@ function sharedPlanScreenFixture() {
   return { render, plan, renderCancellationReview };
 }
 
+const renderedText = markup => markup.replace(/<[^>]+>/g, '');
+
 test('cancellation confirmation names the outing, date and group and keeps stale reviews unconfirmable', () => {
   const { renderCancellationReview } = sharedPlanScreenFixture();
   const outing = { title: 'Dinner walk', dateLabel: 'Jun 5, 2027', groupLabel: 'You and Sam' };
@@ -223,8 +225,9 @@ test('Friends preserves history and only offers cancellation to the organizer of
     const cancelIndex = page.indexOf('data-testid="outing-cancellation"');
     assert.ok(page.includes('Your RSVP') && page.indexOf('Your RSVP') < cancelIndex);
     if (status === 'locked') {
-      const acknowledgmentIndex = page.indexOf('Locked itinerary · Version 1');
-      assert.ok(acknowledgmentIndex >= 0 && acknowledgmentIndex < page.indexOf('Your RSVP'));
+      const text = renderedText(page);
+      const acknowledgmentIndex = text.indexOf('Locked itinerary · Version 1');
+      assert.ok(acknowledgmentIndex >= 0 && acknowledgmentIndex < text.indexOf('Your RSVP'));
     }
     const action = page.slice(cancelIndex);
     assert.match(action, /Museum visit · Dec 12, 2026/);
@@ -250,7 +253,8 @@ test('locked itinerary acknowledgment is explicit and stays distinct from RSVP o
   for (const section of ['plan', 'people']) {
     const member = render(locked, 'member', section);
     assert.match(member, /Seen this version/);
-    assert.match(member, /Locked itinerary · Version 2/);
+    assert.match(renderedText(member), /Locked itinerary · Version 2/);
+    assert.match(member, /aria-label="1 Going · 0 Maybe · 1 Not going · 0 Awaiting reply"/);
     const earlier = render(withReceipt(1), 'member', section);
     assert.match(earlier, /You last acknowledged version 1/);
     assert.match(earlier, /Seen this version/);
@@ -258,7 +262,7 @@ test('locked itinerary acknowledgment is explicit and stays distinct from RSVP o
     assert.match(current, /You’ve marked version 2 as seen/);
     assert.doesNotMatch(current, /Seen this version/);
     for (const obsolete of [{ status: 'planning' }, { status: 'canceled' }, { lockedVersion: undefined }]) {
-      assert.doesNotMatch(render({ ...locked, ...obsolete }, 'member', section), /Seen this version|Locked itinerary · Version/);
+      assert.doesNotMatch(renderedText(render({ ...locked, ...obsolete }, 'member', section)), /Seen this version|Locked itinerary · Version/);
     }
   }
   const waiting = render(locked);

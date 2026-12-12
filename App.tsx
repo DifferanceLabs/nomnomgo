@@ -9018,7 +9018,7 @@ function NomNomGoApp() {
                 })}
               </View>
               <View style={styles.setupField}>
-                <Text style={[styles.setupLabel, isDarkMode && styles.darkMutedText]}>Search area</Text>
+                <Text style={styles.nowDecisionLabel}>Search area</Text>
                 <Text style={[styles.searchedAreaText, isDarkMode && styles.darkMutedText]} accessibilityLiveRegion="polite">
                   {searchedAreaStatus}
                 </Text>
@@ -10077,7 +10077,8 @@ function NomNomGoApp() {
                       tone="ghost"
                       size="compact"
                       style={[styles.compactButton, styles.destructiveOutline]}
-                      textStyle={styles.destructiveOutlineText}
+                      leading={<Ionicons name="trash-outline" size={16} color={semanticTones.danger.accent} />}
+                      textStyle={styles.secondaryActionText}
                       onPress={() => { Keyboard.dismiss(); requestDeleteSavedPlan(saved); }}
                     />
                   </View>
@@ -10523,22 +10524,7 @@ function NomNomGoApp() {
                 </TouchableOpacity>
               </View>
 
-              <View style={styles.placeDetailHero}>
-                {cardImageUri(placeDetailCard) ? (
-                  <Image source={{ uri: cardImageUri(placeDetailCard)! }} style={styles.placeDetailHeroImage} resizeMode="cover" />
-                ) : (
-                  <View style={[styles.placeDetailHeroImage, styles.placeDetailHeroFallback]}>
-                    <Ionicons
-                      name={placeDetailCard.kind === 'event' ? 'ticket-outline' : resultMode === 'food' ? 'restaurant-outline' : 'sparkles-outline'}
-                      size={54}
-                      color={resultMode === 'food' ? colors.coral : colors.amber}
-                    />
-                  </View>
-                )}
-                {placeDetailCard.photoAttribution ? (
-                  <Text style={styles.placeDetailAttribution}>Photo: {placeDetailCard.photoAttribution}</Text>
-                ) : null}
-              </View>
+              <PlaceDetailHero key={placeDetailCard.id} card={placeDetailCard} resultMode={resultMode} />
 
               <View style={styles.placeDetailTitleBlock}>
                 <Text style={[
@@ -11300,6 +11286,30 @@ function PlanningSuggestionCard({
   );
 }
 
+function PlaceDetailHero({ card, resultMode }: { card: PlaceCard; resultMode: PlanSlot }) {
+  const { theme: { colors } } = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const [failedUri, setFailedUri] = useState<string>();
+  const uri = cardImageUri(card);
+  if (!uri || uri === failedUri) {
+    return (
+      <View style={[styles.placeDetailHero, styles.placeDetailHeroFallback]}>
+        <Ionicons
+          name={card.kind === 'event' ? 'ticket-outline' : resultMode === 'food' ? 'restaurant-outline' : 'sparkles-outline'}
+          size={54}
+          color={resultMode === 'food' ? colors.coral : colors.amber}
+        />
+      </View>
+    );
+  }
+  return (
+    <View style={styles.placeDetailHero}>
+      <Image source={{ uri }} style={styles.placeDetailHeroImage} resizeMode="cover" onError={() => setFailedUri(uri)} />
+      {card.photoAttribution ? <Text style={styles.placeDetailAttribution}>Photo: {card.photoAttribution}</Text> : null}
+    </View>
+  );
+}
+
 function CardIconButton({
   label,
   accessibilityLabel,
@@ -11351,7 +11361,11 @@ function CardIconButton({
       accessibilityState={{ disabled: Boolean(disabled), selected: active }}
     >
       <Ionicons name={icon} size={20} color={foreground} />
-      {showLabel ? <Text style={[typography.buttonCompact, styles.cardButtonCaption, { color: foreground }]}>{label}</Text> : null}
+      {showLabel ? (
+        <Text style={[typography.buttonCompact, styles.cardButtonCaption, { color: foreground }, quietDanger && styles.secondaryActionText]}>
+          {label}
+        </Text>
+      ) : null}
     </TouchableOpacity>
   );
 }
@@ -11978,11 +11992,9 @@ const createStyles = ({ colors, semanticTones }: NomNomGoTheme) => StyleSheet.cr
     marginBottom: 0,
   },
   setupLabel: {
+    ...typography.label,
     color: colors.textSecondary,
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '900',
-    textTransform: 'uppercase',
+    fontWeight: '500',
   },
   setupFieldHeader: {
     flexDirection: 'row',
@@ -13533,9 +13545,8 @@ const createStyles = ({ colors, semanticTones }: NomNomGoTheme) => StyleSheet.cr
     fontWeight: '900',
   },
   savedPlanMeta: {
-    color: colors.coral,
-    fontSize: 12,
-    fontWeight: '800',
+    ...typography.caption,
+    color: colors.textSecondary,
   },
   savedPlanStops: {
     color: colors.textSecondary,
@@ -13995,8 +14006,9 @@ const createStyles = ({ colors, semanticTones }: NomNomGoTheme) => StyleSheet.cr
     borderWidth: 1,
     borderColor: colors.borderStrong,
   },
-  destructiveOutlineText: {
-    color: semanticTones.danger.accent,
+  secondaryActionText: {
+    color: colors.textSecondary,
+    fontWeight: '500',
   },
   cardIconButtonActive: {
     borderWidth: 1,
@@ -14391,7 +14403,6 @@ const createStyles = ({ colors, semanticTones }: NomNomGoTheme) => StyleSheet.cr
     textAlign: 'center',
   },
   placeDetailHero: {
-    height: 280,
     borderRadius: radii.xl,
     overflow: 'hidden',
     backgroundColor: colors.surfaceMuted,
@@ -14399,12 +14410,12 @@ const createStyles = ({ colors, semanticTones }: NomNomGoTheme) => StyleSheet.cr
   },
   placeDetailHeroImage: {
     width: '100%',
-    height: '100%',
+    height: 280,
   },
   placeDetailHeroFallback: {
+    height: 96,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.surfaceMuted,
   },
   placeDetailAttribution: {
     position: 'absolute',
@@ -14414,7 +14425,7 @@ const createStyles = ({ colors, semanticTones }: NomNomGoTheme) => StyleSheet.cr
     paddingHorizontal: spacing.xs,
     paddingVertical: spacing.micro,
     borderRadius: radii.sm,
-    backgroundColor: colors.scrim,
+    backgroundColor: colors.surface,
     color: colors.textSecondary,
     ...typography.caption,
   },

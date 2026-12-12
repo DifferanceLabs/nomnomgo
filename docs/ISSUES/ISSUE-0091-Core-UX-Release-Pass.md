@@ -12,6 +12,9 @@ Exercise active Now, Later, plan editing, discovery, saved plans, local particip
 
 ## Acceptance Criteria
 
+- On shared plans, the outing name leads the version and attendance details. An invitee can still mark the current itinerary as seen and set their RSVP independently. The organizer can read the acknowledgment count.
+- Discovery exclusion keeps a recognizable warning icon with quieter label text. Saved dates use secondary text and deleting a saved copy identifies the outing before confirmation.
+- Place details use a short category banner when a venue has no photo. A venue with a photo keeps its full image and credit. Create uses medium-weight, sentence-case field labels on desktop and phone.
 - On a shared outing, routine controls use compact context. The viewer's RSVP appears before organizer cancellation.
 - Reading a saved stop preserves its recorded duration. A noon stop saved for 40 minutes with a 20-minute transfer still shows a 1 p.m. second arrival after closing and reopening the itinerary. An explicit duration edit can select the next quarter hour.
 - A venue card labels its existing add, suggestion or selected action. The map and exclusion actions remain identifiable and reachable on a narrow screen.
@@ -45,6 +48,8 @@ Exercise active Now, Later, plan editing, discovery, saved plans, local particip
 - Production is verified through GitHub, Vercel, and an unauthenticated gate probe.
 
 ## Validation
+
+- The December 11 visual retest compared desktop Chromium and touch-emulated phone layouts in Light, Dark and Sage. Testers selected a date on Create, added and excluded venues, checked the named Saved deletion prompt, and verified that an invitee could acknowledge a locked itinerary without changing their RSVP. On Place details, the category banner measured 96 pixels and the photographed café retained its 280-pixel image. A failed photo displayed the category banner until the venue was reopened with a working image. The photo credit uses an opaque surface so its contrast is independent of the image.
 
 - On December 11, an organizer and invitee tested two similarly named outings on desktop Chromium and phone-sized WebKit. On Friends, RSVP came before cancellation. The final cancellation and feedback screens identified the intended outing by name, date and group. Canceling one outing and recording feedback on the other changed only their respective records.
 - Both sessions reopened a noon itinerary after a title edit, save and lock. The first visit still read 40 minutes, followed by a 20-minute drive, a 1:00 PM arrival and a 2:00 PM finish. Increasing that visit to 45 minutes moved the arrival and finish to 1:05 PM and 2:05 PM. The control outing kept its original times.
